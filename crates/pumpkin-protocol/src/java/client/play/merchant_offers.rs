@@ -32,8 +32,13 @@ impl MerchantOffer {
         self.uses > 0
     }
 
+    /// Wraps like the Java int arithmetic it mirrors. Offers with `max_uses` near `i32::MAX`,
+    /// which restock plugins leave behind, overflow here in vanilla too.
     pub const fn update_demand(&mut self) {
-        self.demand += self.uses - (self.max_uses - self.uses);
+        self.demand = self
+            .demand
+            .wrapping_add(self.uses)
+            .wrapping_sub(self.max_uses.wrapping_sub(self.uses));
     }
 
     pub const fn reset_uses(&mut self) {
@@ -295,6 +300,16 @@ mod tests {
         assert_eq!(offer.demand, 4);
         assert_eq!(offer.uses, 0);
         assert!(!offer.needs_restock());
+    }
+
+    #[test]
+    fn demand_wraps_like_java_for_unlimited_offers() {
+        let mut offer = offer();
+        offer.max_uses = i32::MAX;
+        offer.uses = 3;
+        offer.demand = i32::MIN + 5;
+        offer.update_demand();
+        assert_eq!(offer.demand, 12);
     }
 
     #[test]
