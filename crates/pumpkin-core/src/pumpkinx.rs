@@ -77,6 +77,24 @@ pub fn chain_tick_budget_ms() -> u32 {
     CHAIN_TICK_BUDGET_MS.load(Ordering::Acquire)
 }
 
+static UNLOGGED_COMMANDS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
+/// Commands whose arguments are secret, like passwords. Players running them aren't logged.
+pub fn set_unlogged_commands(names: &[&str]) {
+    let _ = UNLOGGED_COMMANDS.set(names.iter().map(|name| name.to_lowercase()).collect());
+}
+
+/// Whether a command line, without its slash, may go into the log.
+#[must_use]
+pub fn may_log_command(command: &str) -> bool {
+    let Some(hidden) = UNLOGGED_COMMANDS.get() else {
+        return true;
+    };
+    let name = command.split_whitespace().next().unwrap_or_default();
+    let name = name.rsplit(':').next().unwrap_or(name).to_lowercase();
+    !hidden.contains(&name)
+}
+
 /// One line of server log, as the dashboard shows it.
 #[derive(Clone, Debug, Serialize)]
 pub struct LogLine {
@@ -256,6 +274,15 @@ mod tests {
     #[test]
     fn strips_ansi_colors() {
         assert_eq!(strip_ansi("\u{1b}[33mPumpkin\u{1b}[0m ok"), "Pumpkin ok");
+    }
+
+    #[test]
+    fn password_commands_stay_out_of_the_log() {
+        set_unlogged_commands(&["login"]);
+        assert!(!may_log_command("login secret"));
+        assert!(!may_log_command("keystone:LOGIN secret"));
+        assert!(may_log_command("loginfo"));
+        assert!(may_log_command("msg Steve login"));
     }
 
     #[test]

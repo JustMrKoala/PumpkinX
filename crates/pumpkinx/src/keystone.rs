@@ -8,6 +8,17 @@ use std::{fs, path::Path};
 const WASM: &[u8] = include_bytes!(env!("KEYSTONE_WASM"));
 
 const FILE_NAME: &str = "builtin-keystone.wasm";
+/// Keystone's login commands and their aliases. Their arguments are passwords.
+const PASSWORD_COMMANDS: [&str; 8] = [
+    "login",
+    "l",
+    "log",
+    "register",
+    "reg",
+    "changepassword",
+    "changepw",
+    "authadmin",
+];
 /// Plugin name as Keystone reports it, used to keep it off the plugins page.
 pub const PLUGIN_NAME: &str = "Keystone";
 
@@ -33,7 +44,9 @@ fn install(path: &Path) {
 
 #[cfg(not(keystone_embedded))]
 fn install(_path: &Path) {
-    tracing::warn!("Keystone is enabled, but this build doesn't contain it. Use build.sh or build.ps1.");
+    tracing::warn!(
+        "Keystone is enabled, but this build doesn't contain it. Use build.sh or build.ps1."
+    );
 }
 
 /// Must run before the plugins are loaded.
@@ -43,6 +56,7 @@ pub fn prepare(dir: &Path, enabled: bool) {
         install(&path);
         // It ships with the server, so its permissions don't need a console confirmation.
         pumpkin_core::pumpkinx::set_trusted_plugin(FILE_NAME);
+        pumpkin_core::pumpkinx::set_unlogged_commands(&PASSWORD_COMMANDS);
     } else if path.exists()
         && let Err(err) = fs::remove_file(&path)
     {

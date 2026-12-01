@@ -31,7 +31,9 @@ impl JavaClient {
                     &command,
                 );
 
-                if server.advanced_config.commands.log_console {
+                if server.advanced_config.commands.log_console
+                    && crate::pumpkinx::may_log_command(&command)
+                {
                     info!(
                         "Player ({}): executed command /{}",
                         player.gameprofile.name,
