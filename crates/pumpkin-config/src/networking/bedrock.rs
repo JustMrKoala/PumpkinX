@@ -135,6 +135,9 @@ pub struct BedrockConfig {
     /// Whether spaces in Bedrock Edition player names are replaced with underscores.
     /// Names containing spaces cannot be typed as command arguments.
     pub replace_username_spaces: bool,
+    /// Whether Bedrock Edition players get the UUID Geyser's Floodgate gives them
+    /// (zeroes followed by the XUID), so a world from a Geyser server keeps their data.
+    pub floodgate_uuids: bool,
     /// Bedrock Edition authentication settings.
     pub authentication: BedrockAuthenticationConfig,
     /// Bedrock `NetherNet` transport settings.
@@ -159,6 +162,7 @@ impl Default for BedrockConfig {
             motd: "A blazingly fast Pumpkin server!".to_string(),
             username_prefix: String::new(),
             replace_username_spaces: true,
+            floodgate_uuids: false,
             authentication: BedrockAuthenticationConfig::default(),
             nethernet: NetherNetConfig::default(),
             chunk_caching: true,

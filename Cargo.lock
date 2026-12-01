@@ -3558,6 +3558,7 @@ dependencies = [
  "indexmap",
  "libc",
  "libloading 0.9.0",
+ "md5",
  "notify",
  "png",
  "pumpkin-auth",

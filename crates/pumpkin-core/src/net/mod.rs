@@ -23,8 +23,6 @@ use pumpkin_util::{
     version::{BedrockMinecraftVersion, JavaMinecraftVersion},
 };
 use serde::{Deserialize, Deserializer};
-use sha1::Digest;
-use sha2::Sha256;
 use tokio::task::JoinHandle;
 
 use thiserror::Error;
@@ -71,8 +69,11 @@ where
     Ok(ArcSwap::new(Arc::new(v)))
 }
 
+/// The UUID vanilla gives a player in offline mode (`UUIDUtil.createOfflinePlayerUUID`), so
+/// player data and plugin data from a vanilla or Paper server stay with the right player.
 pub fn offline_uuid(username: &str) -> Result<Uuid, uuid::Error> {
-    Uuid::from_slice(&Sha256::digest(username)[..16])
+    let digest = md5::compute(format!("OfflinePlayer:{username}"));
+    Ok(uuid::Builder::from_md5_bytes(digest.0).into_uuid())
 }
 
 /// Represents a player's configuration settings.
@@ -604,7 +605,16 @@ pub enum DisconnectReason {
 
 #[cfg(test)]
 mod tests {
-    use crate::net::is_valid_player_name;
+    use crate::net::{is_valid_player_name, offline_uuid};
+
+    /// Vanilla's offline UUID for "Notch", so worlds from a vanilla server keep their player data.
+    #[test]
+    fn offline_uuid_matches_vanilla() {
+        assert_eq!(
+            offline_uuid("Notch").map(|uuid| uuid.to_string()).ok(),
+            Some("b50ad385-829d-3141-a216-7e7d7539ba7f".to_string())
+        );
+    }
 
     /// Test case for a standard, valid English name at max length.
     #[test]

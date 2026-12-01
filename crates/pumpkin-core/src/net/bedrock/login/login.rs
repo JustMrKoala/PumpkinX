@@ -85,7 +85,13 @@ impl BedrockClient {
         );
 
         let profile = GameProfile {
-            id: Uuid::parse_str(&player_data.uuid).map_err(|_| LoginError::InvalidUuid)?,
+            id: if bedrock_config.floodgate_uuids
+                && let Ok(xuid) = player_data.xuid.parse::<u64>()
+            {
+                Uuid::from_u64_pair(0, xuid)
+            } else {
+                Uuid::parse_str(&player_data.uuid).map_err(|_| LoginError::InvalidUuid)?
+            },
             name,
             properties: ArcSwap::new(Arc::new(Vec::new())),
             profile_actions: None,

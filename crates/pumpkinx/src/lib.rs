@@ -11,6 +11,7 @@ use pumpkin_core::server::Server;
 
 pub mod config;
 pub mod dashboard;
+pub mod import;
 pub mod keystone;
 pub mod multiversion;
 pub mod patchbukkit;

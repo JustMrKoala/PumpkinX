@@ -70,11 +70,13 @@ async fn main() {
 
     let exec_dir = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
 
+    let import = pumpkinx::import::import_vanilla_server(&exec_dir);
     let config = PumpkinConfig::load(&exec_dir);
 
     let vanilla_data = VanillaData::load();
 
     pumpkin_core::init_logger(&config.advanced);
+    import.log();
 
     let pumpkinx = pumpkinx::PumpkinX::load(&exec_dir);
 
