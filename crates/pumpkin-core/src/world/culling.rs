@@ -154,7 +154,11 @@ impl Underground {
 
     /// The blocks of a row that neither are open nor touch anything open.
     fn buried(&self, open: &[[u16; SIDE]], layer: usize, z: usize) -> u16 {
-        let edge = |rows: &Option<Vec<u16>>| rows.as_ref().map_or(0, |rows| rows[layer]);
+        // Imported chunks can stop below the top of the world: what they lack is air.
+        let edge = |rows: &Option<Vec<u16>>| {
+            rows.as_ref()
+                .map_or(0, |rows| rows.get(layer).copied().unwrap_or(FULL_ROW))
+        };
         let row = open[layer][z];
         let above = open.get(layer + 1).map_or(FULL_ROW, |rows| rows[z]);
         let below = layer.checked_sub(1).map_or(0, |y| open[y][z]);
@@ -599,7 +603,12 @@ fn send_real_sections(
     let mut block_entities = Vec::new();
     for hidden in sections {
         let index = usize::from(hidden.index);
-        let Some(palette) = masked.sections[index].as_ref().or(blocks.get(index)) else {
+        let Some(palette) = masked
+            .sections
+            .get(index)
+            .and_then(Option::as_ref)
+            .or(blocks.get(index))
+        else {
             continue;
         };
         let bottom = chunk.section.min_y + index as i32 * SIDE as i32;
@@ -1105,6 +1114,16 @@ mod tests {
         let masked = mask_for_player(&sections, Some(&view));
         let palette = masked.sections[0].as_ref().unwrap_or(&sections[0]);
         assert_eq!(palette.get(15, 8, 8), Block::STONE.default_state.id);
+    }
+
+    #[test]
+    fn a_lower_neighbor_counts_as_open_above_its_top() {
+        let sections = [solid_with(&[]), solid_with(&[(15, 8, 8, &Block::DIRT)])];
+        let mut view = far_view(vec![LightContainer::Empty(0); 2]);
+        view.east = Some(vec![0; SIDE]);
+        let masked = mask_for_player(&sections, Some(&view));
+        let palette = masked.sections[1].as_ref().unwrap_or(&sections[1]);
+        assert_eq!(palette.get(15, 8, 8), Block::DIRT.default_state.id);
     }
 
     #[test]
