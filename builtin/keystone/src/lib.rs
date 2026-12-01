@@ -9,6 +9,8 @@ mod data;
 mod economy;
 mod items;
 mod menu;
+mod notes;
+mod orders;
 mod placeholders;
 mod rewards;
 mod roles;
@@ -47,7 +49,7 @@ impl Plugin for Keystone {
             name: "Keystone".into(),
             version: env!("CARGO_PKG_VERSION").into(),
             authors: vec!["Agathe".into()],
-            description: "One plugin for the whole server: economy, shop, auctions, roles, sidebar, login and skins, all editable in game.".into(),
+            description: "One plugin for the whole server: economy, shop, auctions, orders, notes, roles, sidebar, login and skins, all editable in game.".into(),
             dependencies: vec![],
             permissions: vec![permissions::FS_READ_DATA.into(), permissions::FS_WRITE_DATA.into(), permissions::HTTP_OUTBOUND.into(), permissions::NETWORK_DNS.into()],
         }
@@ -109,6 +111,7 @@ fn load_state(folder: &str) -> core::State {
         shop: shop::Shop::load(folder),
         sidebar: sidebar::Sidebar::load(folder),
         auctions: auction::Auctions::load(folder),
+        orders: orders::Orders::load(folder),
         auth: Default::default(),
         skins: skins::SkinCache::load(folder),
         rewards: Default::default(),
@@ -142,6 +145,7 @@ fn save_all() {
         let f = s.folder.clone();
         s.skins.save(&f);
         s.auctions.save(&f);
+        s.orders.save(&f);
     });
 }
 
@@ -150,7 +154,7 @@ fn save_all() {
 fn register_permissions(ctx: &Context) {
     let op = PermissionDefault::Op(PermissionLevel::Two);
     let all = PermissionDefault::Allow;
-    let list: [(&str, &str, &PermissionDefault); 19] = [
+    let list: [(&str, &str, &PermissionDefault); 26] = [
         ("keystone.use", "Basic commands like /role, /sidebar and /login.", &all),
         ("keystone.balance", "See your balance.", &all),
         ("keystone.balance.others", "See someone else's balance.", &all),
@@ -170,6 +174,13 @@ fn register_permissions(ctx: &Context) {
         ("keystone.skin.others", "Change other players' skins.", &op),
         ("keystone.chat.color", "Use colors in chat.", &op),
         ("keystone.ah.admin", "Remove any auction listing.", &op),
+        ("keystone.order", "Use orders.", &all),
+        ("keystone.order.create", "Make buy orders.", &all),
+        ("keystone.order.sell", "Sell to buy orders.", &all),
+        ("keystone.order.offer", "Make sell orders.", &all),
+        ("keystone.order.buy", "Buy from sell orders.", &all),
+        ("keystone.order.admin", "Cancel any order. What it holds goes back to its maker.", &op),
+        ("keystone.withdraw", "Turn money into notes and back.", &all),
     ];
     for (node, desc, default) in list {
         let children = if node == "keystone.admin" {
@@ -232,6 +243,9 @@ fn register_commands(ctx: &Context, admin_name: &str) {
     add(ctx, &["shop"], "Open or edit the shop.", "keystone.shop", "shop", |_, s, a| shop::shop_cmd(s, a));
     add(ctx, &["sell"], "Drop items in a chest to sell them, or /sell hand and /sell all.", "keystone.sell", "sell", |_, s, a| shop::sell_cmd(s, a));
     add(ctx, &["ah", "auction", "auctions", "auctionhouse"], "The auction house.", "keystone.ah", "ah", |_, s, a| auction::ah_cmd(s, a));
+    add(ctx, &["order", "orders", "buyorder", "buyorders"], "Buy and sell orders, held in escrow.", "keystone.order", "order", |_, s, a| orders::order_cmd(s, a));
+    add(ctx, &["withdraw"], "Turn money into a note.", "keystone.withdraw", "withdraw", |_, s, a| notes::withdraw_cmd(s, a));
+    add(ctx, &["deposit"], "Turn every note you carry back into money.", "keystone.withdraw", "deposit", |_, s, a| notes::deposit_cmd(s, a));
     add(ctx, &["role", "rank", "roles"], "Roles, prefixes and permissions.", "keystone.use", "role", |_, s, a| roles::role_cmd(s, a));
     add(ctx, &["sidebar", "sb"], "Toggle or edit the sidebar.", "keystone.use", "sidebar", |_, s, a| sidebar::sidebar_cmd(s, a));
     add(ctx, &["register", "reg"], "Create a password.", "keystone.use", "register", auth::auth_cmd);
@@ -298,6 +312,9 @@ fn on_join(p: &Player) {
     skins::on_join(p);
     sidebar::update(p);
     sidebar::refresh_teams();
+    if core::module("orders") {
+        orders::notify_waiting(p);
+    }
 }
 
 fn on_quit(p: &Player) {
@@ -401,7 +418,11 @@ handler!(DragH, InventoryDragEvent, |_s, e| {
 });
 handler!(OpenH, InventoryOpenEvent, |_s, e| { if auth::is_locked(&e.player) { e.cancelled = true; } });
 handler!(MoveH, PlayerMoveEvent, |_s, e| { if auth::is_locked(&e.player) { e.cancelled = true; } });
-handler!(InteractH, PlayerInteractEvent, |_s, e| { if auth::is_locked(&e.player) { e.cancelled = true; } });
+handler!(InteractH, PlayerInteractEvent, |_s, e| {
+    if auth::is_locked(&e.player) || (!e.cancelled && notes::on_interact(&e.player, e.action)) {
+        e.cancelled = true;
+    }
+});
 handler!(DropH, PlayerDropItemEvent, |_s, e| { if auth::is_locked(&e.player) { e.cancelled = true; } });
 handler!(SwapH, PlayerSwapHandsEvent, |_s, e| { if auth::is_locked(&e.player) { e.cancelled = true; } });
 handler!(DamageH, EntityDamageEvent, |_s, e| { if locked_entity(e.entity_id) { e.cancelled = true; } });

@@ -39,6 +39,7 @@ pub struct State {
     pub shop: crate::shop::Shop,
     pub sidebar: crate::sidebar::Sidebar,
     pub auctions: crate::auction::Auctions,
+    pub orders: crate::orders::Orders,
     pub auth: crate::auth::AuthState,
     pub skins: crate::skins::SkinCache,
     pub rewards: crate::rewards::RewardState,
@@ -96,7 +97,7 @@ impl State {
         let def = if name == "auth" { "false" } else { "true" };
         let v = self.config.str(&format!("modules.{name}"), def);
         let on = if v.eq_ignore_ascii_case("auto") { !online_mode } else { v.eq_ignore_ascii_case("true") };
-        if on && matches!(name, "shop" | "rewards" | "auctions") {
+        if on && matches!(name, "shop" | "rewards" | "auctions" | "orders" | "withdraw") {
             return self.module("economy", online_mode);
         }
         on
@@ -243,4 +244,6 @@ pub static KNOWN_PERMISSIONS: &[&str] = &[
     "keystone.eco", "keystone.shop", "keystone.sell", "keystone.shop.admin", "keystone.role.admin",
     "keystone.sidebar.admin", "keystone.auth.admin", "keystone.skin", "keystone.skin.others",
     "keystone.chat.color", "keystone.ah", "keystone.ah.sell", "keystone.ah.admin",
+    "keystone.order", "keystone.order.create", "keystone.order.sell", "keystone.order.offer",
+    "keystone.order.buy", "keystone.order.admin", "keystone.withdraw",
 ];

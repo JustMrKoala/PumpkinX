@@ -21,8 +21,8 @@ const PLAYER_LISTS: [&str; 4] = [
     "banned-ips.json",
 ];
 
-/// Keystone files that have the same layout in the Bukkit and the Pumpkin build.
-const KEYSTONE_FILES: [&str; 7] = [
+/// Keystone files that the Pumpkin build reads as the Bukkit build wrote them.
+const KEYSTONE_FILES: [&str; 9] = [
     "config.yml",
     "messages.yml",
     "roles.yml",
@@ -30,6 +30,8 @@ const KEYSTONE_FILES: [&str; 7] = [
     "sidebar.yml",
     "players.yml",
     "skins-cache.yml",
+    "orders.yml",
+    "auctions.yml",
 ];
 
 /// What the import did. It runs before the logger exists, so it is logged afterwards.
@@ -117,10 +119,55 @@ pub fn import_vanilla_server(dir: &Path) -> ImportReport {
         &KEYSTONE_FILES,
         &mut report,
     );
+    copy_note_secret(dir, &mut report);
     if !dir.join("pumpkinx.toml").exists() {
         write_pumpkinx_settings(dir, &mut report);
     }
     report
+}
+
+/// Keystone's notes use the format of `SmartWithdraw`. With its signing key, notes players still
+/// hold keep their value.
+fn copy_note_secret(dir: &Path, report: &mut ImportReport) {
+    let target = dir.join("plugins/data/Keystone/note-secret.txt");
+    let Ok(text) = fs::read_to_string(dir.join("plugins/SmartWithdraw/config.yml")) else {
+        return;
+    };
+    if target.exists() {
+        return;
+    }
+    let Some(secret) = smartwithdraw_secret(&text) else {
+        return;
+    };
+    match target
+        .parent()
+        .map_or(Ok(()), fs::create_dir_all)
+        .and_then(|()| fs::write(&target, secret))
+    {
+        Ok(()) => report
+            .notes
+            .push("SmartWithdraw notes stay valid with Keystone's /withdraw".to_string()),
+        Err(err) => report.warnings.push(format!(
+            "Couldn't copy the SmartWithdraw signing key: {err}"
+        )),
+    }
+}
+
+/// `security.secret` from the `SmartWithdraw` config.
+fn smartwithdraw_secret(config: &str) -> Option<String> {
+    let mut in_security = false;
+    config
+        .lines()
+        .find_map(|line| {
+            if !line.starts_with(' ') && !line.trim().is_empty() {
+                in_security = line.trim_end() == "security:";
+                return None;
+            }
+            let (key, value) = line.trim().split_once(':')?;
+            (in_security && key == "secret")
+                .then(|| value.trim().trim_matches(['"', '\'']).to_string())
+        })
+        .filter(|secret| !secret.is_empty())
 }
 
 /// Turns on the `PumpkinX` features that replace plugins the server had.
@@ -472,6 +519,27 @@ mod tests {
                 ("level-type".to_string(), "minecraft:normal".to_string()),
                 ("level-seed".to_string(), String::new()),
             ]
+        );
+    }
+
+    #[test]
+    fn finds_the_smartwithdraw_secret() {
+        let config = "branding:
+  secret: no
+# key
+security:
+  secret: 'abc+/='
+update:
+  enabled: true
+";
+        assert_eq!(smartwithdraw_secret(config).as_deref(), Some("abc+/="));
+        assert_eq!(
+            smartwithdraw_secret(
+                "security:
+  secret: ''
+"
+            ),
+            None
         );
     }
 

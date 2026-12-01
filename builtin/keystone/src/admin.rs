@@ -290,6 +290,8 @@ fn modules(parent: Option<Builder>) -> Builder {
         module("economy", "Economy", "gold_ingot", false, "Money, /pay, /baltop"),
         module("shop", "Shop", "chest", false, "The /shop menu and /sell"),
         module("auctions", "Auction house", "gold_block", false, "Players sell items to each other with /ah"),
+        module("orders", "Orders", "hopper", false, "Buy and sell orders with /order"),
+        module("withdraw", "Notes", "paper", false, "Money as items with /withdraw"),
         module("rewards", "Rewards", "diamond_pickaxe", false, "Money for mining, mobs and playtime"),
         module("roles", "Roles", "name_tag", false, "Prefixes and permissions"),
         module("chat", "Chat format", "writable_book", false, "Role based chat"),

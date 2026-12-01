@@ -21,6 +21,8 @@ modules:
   economy: true
   shop: true
   auctions: true
+  orders: true
+  withdraw: true
   rewards: true
   roles: true
   chat: true
@@ -53,6 +55,26 @@ auctions:
   max-listings: 5
   min-price: 1
   max-price: 1000000000
+
+# Orders (/order). A buy order holds the full price until it is sold to or cancelled, a sell
+# order holds the items.
+orders:
+  max-per-player: 10
+  max-amount: 100000
+  min-price: 0.01
+  max-price: 1000000
+
+# Notes (/withdraw). Money becomes a player head that anyone can redeem with a right click.
+# Notes from the SmartWithdraw plugin work too, when secret is the one from its config.yml.
+withdraw:
+  # Signs every note. Never change it, or existing notes stop working. Empty means a new one
+  # is made on the next start.
+  secret: ""
+  # Notes are split into these values with a sneak and left click.
+  denominations: [1, 10, 50, 100, 500, 2000]
+  cooldown-seconds: 5
+  # 0 means notes never expire.
+  expiry-days: 0
 
 # Money for playing. Roles can multiply this with money-multiplier in roles.yml.
 rewards:

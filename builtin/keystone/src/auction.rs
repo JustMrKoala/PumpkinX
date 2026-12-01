@@ -42,6 +42,9 @@ fn path(folder: &str) -> String {
 
 impl Auctions {
     pub fn load(folder: &str) -> Auctions {
+        if std::fs::metadata(path(folder)).is_err() && std::fs::metadata(format!("{folder}/auctions.yml")).is_ok() {
+            return Self::load_java(folder);
+        }
         let y = Yaml::load(&path(folder), None);
         let mut a = Auctions::default();
         for id in y.keys("listings") {
@@ -61,6 +64,50 @@ impl Auctions {
         for id in y.keys("collection") {
             a.collection.insert(id.clone(), y.list(&format!("collection.{id}")));
         }
+        a
+    }
+
+    /// Reads auctions.yml of the Java version, once, when there is no file of our own yet.
+    fn load_java(folder: &str) -> Auctions {
+        let y = Yaml::load(&format!("{folder}/auctions.yml"), None);
+        let mut a = Auctions::default();
+        let mut changed = 0;
+        let mut convert = |data: &str| {
+            let (key, count, plain) = items::from_bukkit(data)?;
+            if !plain {
+                changed += 1;
+            }
+            let it = ItemStack::new(&key, count);
+            Some((items::serialize(&it), items::display_name(&it), u32::from(count)))
+        };
+        for id in y.keys("listings") {
+            let p = |k: &str| format!("listings.{id}.{k}");
+            let Some((item, item_name, amount)) = convert(&y.str(&p("item"), "")) else {
+                core::warn(&format!("Auction {id} in auctions.yml could not be read."));
+                continue;
+            };
+            a.listings.push(Listing {
+                id: id.clone(),
+                seller: y.str(&p("seller"), ""),
+                seller_name: y.str(&p("seller-name"), "?"),
+                item,
+                item_name,
+                amount,
+                price: y.f64(&p("price"), 0.0),
+                created: y.i64(&p("created"), 0),
+                expires: y.i64(&p("expires"), 0),
+            });
+        }
+        for id in y.keys("collection") {
+            let waiting: Vec<String> = y.list(&format!("collection.{id}")).iter().filter_map(|d| convert(d).map(|c| c.0)).collect();
+            if !waiting.is_empty() {
+                a.collection.insert(id.clone(), waiting);
+            }
+        }
+        if changed > 0 {
+            core::warn(&format!("{changed} auction items from the Java version lost their enchantments or names."));
+        }
+        a.save(folder);
         a
     }
 

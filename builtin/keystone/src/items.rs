@@ -191,7 +191,111 @@ pub fn remove(p: &Player, template: &ItemStack, mut amount: u32) {
     }
 }
 
+/// The item type and count of an item the Java version saved (Bukkit's gzipped NBT, in base64).
+/// Components such as enchantments are not read, so the item comes back plain.
+pub fn from_bukkit(data: &str) -> Option<(String, u8, bool)> {
+    use std::io::Read;
+    let bytes = B64.decode(data.trim()).ok()?;
+    let mut nbt = Vec::new();
+    flate2::read::GzDecoder::new(bytes.as_slice()).take(1 << 20).read_to_end(&mut nbt).ok()?;
+    let mut r = NbtReader { buf: &nbt, pos: 0 };
+    // The root: a compound tag with an empty name.
+    if r.u8()? != 10 {
+        return None;
+    }
+    r.string()?;
+    let (mut id, mut count, mut plain) = (None, 1u8, true);
+    loop {
+        let tag = r.u8()?;
+        if tag == 0 {
+            break;
+        }
+        let name = r.string()?;
+        match (tag, name.as_str()) {
+            (8, "id") => id = Some(r.string()?),
+            (3, "count") => count = u8::try_from(r.i32()?.clamp(1, 99)).ok()?,
+            (_, "components") => {
+                plain = false;
+                r.skip(tag)?;
+            }
+            _ => r.skip(tag)?,
+        }
+    }
+    Some((id?, count, plain))
+}
+
+struct NbtReader<'a> {
+    buf: &'a [u8],
+    pos: usize,
+}
+
+impl NbtReader<'_> {
+    fn take(&mut self, n: usize) -> Option<&[u8]> {
+        let s = self.buf.get(self.pos..self.pos.checked_add(n)?)?;
+        self.pos += n;
+        Some(s)
+    }
+    fn u8(&mut self) -> Option<u8> {
+        Some(self.take(1)?[0])
+    }
+    fn i32(&mut self) -> Option<i32> {
+        Some(i32::from_be_bytes(self.take(4)?.try_into().ok()?))
+    }
+    fn string(&mut self) -> Option<String> {
+        let len = u16::from_be_bytes(self.take(2)?.try_into().ok()?) as usize;
+        Some(String::from_utf8_lossy(self.take(len)?).into_owned())
+    }
+    /// Skips the payload of a tag.
+    fn skip(&mut self, tag: u8) -> Option<()> {
+        match tag {
+            1 => self.take(1).map(drop),
+            2 => self.take(2).map(drop),
+            3 | 5 => self.take(4).map(drop),
+            4 | 6 => self.take(8).map(drop),
+            7 => {
+                let n = usize::try_from(self.i32()?).ok()?;
+                self.take(n).map(drop)
+            }
+            8 => self.string().map(drop),
+            9 => {
+                let inner = self.u8()?;
+                for _ in 0..self.i32()?.max(0) {
+                    self.skip(inner)?;
+                }
+                Some(())
+            }
+            10 => loop {
+                let inner = self.u8()?;
+                if inner == 0 {
+                    return Some(());
+                }
+                self.string()?;
+                self.skip(inner)?;
+            },
+            11 => {
+                let n = usize::try_from(self.i32()?).ok()?;
+                self.take(n.checked_mul(4)?).map(drop)
+            }
+            12 => {
+                let n = usize::try_from(self.i32()?).ok()?;
+                self.take(n.checked_mul(8)?).map(drop)
+            }
+            _ => None,
+        }
+    }
+}
+
 pub fn has_free_slot(p: &Player) -> bool {
     let inv = p.get_inventory().as_inventory();
     (0..STORAGE.min(inv.get_size())).any(|s| inv.get_item(s).is_none())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn reads_items_the_java_version_saved() {
+        // A collection entry from the Java auctions.yml: 51 cooked mutton.
+        let data = "H4sIAAAAAAAA/+NiYGBm4HZJLEkMSy0qzszPY2AQns/BwJSZwiCem5mXmlyUmFZilZyfn52aEp9bWlKSn8fMwJqcX5pXwsDAYMwAAIzBPcdAAAAA";
+        assert_eq!(super::from_bukkit(data), Some(("minecraft:cooked_mutton".to_string(), 51, true)));
+    }
 }

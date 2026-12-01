@@ -6,7 +6,7 @@ PumpkinX is a fork of [Pumpkin](https://github.com/Pumpkin-MC/Pumpkin) (Minecraf
 | --- | --- | --- |
 | Multiversion | Admits Java clients older than 26.3 and translates their packets, using the translator from [pumpkin-java-multiversion](https://github.com/Pumpkin-MC/pumpkin-java-multiversion) natively inside the server. Only some versions can finish joining so far, see the status below. | on |
 | PatchBukkit | Runs Bukkit, Spigot and Paper plugins through [PatchBukkit](https://github.com/Pumpkin-MC/PatchBukkit). Linked into the binary, started only when switched on. Needs Java 25+. | off |
-| Keystone | The all-in-one plugin (economy, shop, auctions, roles, sidebar, login, skins), embedded in the binary as a Wasm plugin. | on |
+| Keystone | The all-in-one plugin (economy, shop, auctions, orders, notes, roles, sidebar, login, skins), embedded in the binary as a Wasm plugin. | on |
 | Web dashboard | Status, live console, players, every `pumpkin.toml` setting and the PumpkinX toggles, in the browser. | on, port 8080 |
 
 ## Layout
@@ -182,7 +182,8 @@ Start PumpkinX in the folder of a vanilla, Spigot, Paper or Purpur server. When 
 | Anvil region files | The world stays in Anvil (`[world.chunk] type = "anvil"`), so the old server can still open it |
 | `server-icon.png` | Used as the server icon |
 | `ops.json`, `whitelist.json`, `banned-players.json`, `banned-ips.json` | Copied to `data/` |
-| `plugins/Keystone/` | Copied to `plugins/data/Keystone/` (players, balances, passwords, roles, shop) |
+| `plugins/Keystone/` | Copied to `plugins/data/Keystone/` (players, balances, passwords, roles, shop, orders, auctions) |
+| `plugins/SmartWithdraw/config.yml` | Its signing key, so notes players hold still pay out through Keystone's `/withdraw` and `/deposit` |
 | `plugins/floodgate/config.yml` | Bedrock players get Floodgate's UUIDs and name prefix |
 | An Orebfuscator jar | Server culling is switched on |
 | `plugins/InstaRestock/config.json` | `[trades]`: unlimited offers and the price penalty, as InstaRestock had them |

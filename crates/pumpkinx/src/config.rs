@@ -55,7 +55,8 @@ pub struct MultiversionConfig {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct KeystoneConfig {
-    /// Run the built-in Keystone plugin: economy, shop, auctions, roles, sidebar, login and skins.
+    /// Run the built-in Keystone plugin: economy, shop, auctions, orders, notes, roles, sidebar,
+    /// login and skins.
     pub enabled: bool,
 }
 
