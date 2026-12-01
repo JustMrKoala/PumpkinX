@@ -2907,7 +2907,10 @@ impl DataComponentCodec<Self> for BannerPatternsImpl {
     fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
         seq.write_var_int(&VarInt::from(self.layers.len() as i32))?;
         for layer in &self.layers {
-            seq.write_var_int(&VarInt(0))?;
+            // A holder: the registry id plus one, as 0 would announce an inline pattern.
+            let pattern = pumpkin_data::banner_pattern::BannerPattern::from_name(&layer.pattern)
+                .unwrap_or(pumpkin_data::banner_pattern::BannerPattern::Base);
+            seq.write_var_int(&VarInt::from(pattern.id() as i32 + 1))?;
             seq.write_var_int(&VarInt::from(layer.color.id() as i32))?;
         }
         Ok(())
@@ -2917,13 +2920,23 @@ impl DataComponentCodec<Self> for BannerPatternsImpl {
         let len = read_count(seq, usize::MAX)?;
         let mut layers = Vec::with_capacity(len.min(MAX_INITIAL_COLLECTION_SIZE));
         for _ in 0..len {
-            let _pattern = seq.get_var_int()?.0;
+            let holder = seq.get_var_int()?.0;
+            let pattern = if holder == 0 {
+                // An inline pattern: its asset id, then its translation key.
+                let asset_id = seq.get_str()?.to_string();
+                seq.get_str()?;
+                asset_id
+            } else {
+                pumpkin_data::banner_pattern::BannerPattern::all()
+                    .get(holder as usize - 1)
+                    .map(|pattern| format!("minecraft:{}", pattern.to_name()))
+                    .ok_or_else(|| {
+                        ReadingError::Message(format!("unknown banner pattern id {holder}"))
+                    })?
+            };
             let color_id = seq.get_var_int()?.0 as u8;
             let color = pumpkin_data::dye_color::DyeColor::by_id(color_id).unwrap_or_default();
-            layers.push(pumpkin_data::data_component_impl::BannerPatternLayer {
-                pattern: String::new(),
-                color,
-            });
+            layers.push(pumpkin_data::data_component_impl::BannerPatternLayer { pattern, color });
         }
         Ok(Self { layers })
     }
@@ -3613,5 +3626,23 @@ mod tests {
                 "material reference {material} was accepted"
             );
         }
+    }
+
+    #[test]
+    fn banner_patterns_are_sent_as_registry_references() {
+        let patterns = BannerPatternsImpl {
+            layers: vec![pumpkin_data::data_component_impl::BannerPatternLayer {
+                pattern: "minecraft:rhombus".to_string(),
+                color: pumpkin_data::dye_color::DyeColor::Cyan,
+            }],
+        };
+        let mut encoded = Vec::new();
+        patterns.serialize(&mut encoded).unwrap();
+        // One layer, the holder for rhombus (registry id 23, plus one), then cyan (9).
+        assert_eq!(encoded, [1, 24, 9]);
+        assert_eq!(
+            BannerPatternsImpl::deserialize(&mut encoded.as_slice()).unwrap(),
+            patterns
+        );
     }
 }

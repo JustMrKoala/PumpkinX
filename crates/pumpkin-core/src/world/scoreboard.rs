@@ -632,6 +632,16 @@ impl Scoreboard {
 
     pub fn send_to_player(&self, player: &Player) {
         for objective in self.objectives.values() {
+            // The client may already have the objective, for example when a plugin added it
+            // during the join before this initial sync, and adding it twice disconnects the
+            // client. Removing an objective the client doesn't know is ignored.
+            player.try_send_client_packet(&CUpdateObjectives::new(
+                objective.name.clone(),
+                Mode::Remove,
+                TextComponent::empty(),
+                RenderType::Integer,
+                None,
+            ));
             let je_update = CUpdateObjectives::new(
                 objective.name.clone(),
                 Mode::Add,
