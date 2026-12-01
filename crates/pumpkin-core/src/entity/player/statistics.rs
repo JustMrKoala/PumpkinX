@@ -1,3 +1,6 @@
+use pumpkin_data::Block;
+use pumpkin_data::entity::EntityType;
+use pumpkin_data::item::Item;
 pub use pumpkin_data::statistic::{CustomStatistic, StatisticCategory};
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_nbt::tag::NbtTag;
@@ -48,5 +51,72 @@ impl Statistics {
                 }
             }
         }
+    }
+}
+
+/// Reads vanilla's `stats/<uuid>.json`. Pumpkin keeps statistics in the player file instead.
+/// Unknown categories and entries are skipped.
+#[must_use]
+pub fn from_vanilla_json(json: &serde_json::Value) -> Statistics {
+    let mut stats = Statistics::default();
+    let categories = json.get("stats").and_then(serde_json::Value::as_object);
+    for (category_name, entries) in categories.into_iter().flatten() {
+        let Some(category) = StatisticCategory::from_registry_key(category_name) else {
+            continue;
+        };
+        for (name, value) in entries.as_object().into_iter().flatten() {
+            let id = match category {
+                StatisticCategory::Mined => {
+                    Block::from_name(name).map(|block| i32::from(block.id.as_u16()))
+                }
+                StatisticCategory::Killed | StatisticCategory::KilledBy => {
+                    EntityType::from_name(name).map(|entity| i32::from(entity.id))
+                }
+                StatisticCategory::Custom => {
+                    CustomStatistic::from_registry_key(name).map(|stat| stat as i32)
+                }
+                _ => Item::from_registry_key(name).map(|item| i32::from(item.id)),
+            };
+            if let (Some(id), Some(value)) = (id, value.as_i64()) {
+                stats.set(category, id, i32::try_from(value).unwrap_or(i32::MAX));
+            }
+        }
+    }
+    stats
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_vanilla_statistics() {
+        let json = serde_json::json!({
+            "stats": {
+                "minecraft:mined": { "minecraft:dirt": 59 },
+                "minecraft:killed": { "minecraft:zombie": 2 },
+                "minecraft:used": { "minecraft:stone_axe": 7 },
+                "minecraft:custom": { "minecraft:jump": 5, "minecraft:not_a_stat": 1 }
+            },
+            "DataVersion": 5023
+        });
+        let stats = from_vanilla_json(&json);
+        assert_eq!(
+            stats.get(StatisticCategory::Mined, i32::from(Block::DIRT.id.as_u16())),
+            59
+        );
+        assert_eq!(
+            stats.get(StatisticCategory::Killed, i32::from(EntityType::ZOMBIE.id)),
+            2
+        );
+        assert_eq!(
+            stats.get(StatisticCategory::Used, i32::from(Item::STONE_AXE.id)),
+            7
+        );
+        assert_eq!(
+            stats.get(StatisticCategory::Custom, CustomStatistic::Jump as i32),
+            5
+        );
+        assert_eq!(stats.stats.len(), 4);
     }
 }

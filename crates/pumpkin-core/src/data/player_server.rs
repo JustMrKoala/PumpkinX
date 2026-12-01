@@ -1,5 +1,8 @@
 use crate::{
-    entity::{NBTStorage, player::Player},
+    entity::{
+        NBTStorage,
+        player::{Player, statistics},
+    },
     server::Server,
 };
 use crossbeam::atomic::AtomicCell;
@@ -11,7 +14,7 @@ use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
-use tracing::{debug, error};
+use tracing::{debug, error, warn};
 
 /// Helper for managing player data in the server context.
 ///
@@ -135,10 +138,13 @@ impl ServerPlayerData {
         let result = self.storage.load_player_data(uuid);
 
         match result {
-            Ok((should_load, data)) => {
+            Ok((should_load, mut data)) => {
                 if !should_load {
                     // No data to load, continue with default data
                     return Ok(None);
+                }
+                if data.get_compound("Statistics").is_none() {
+                    self.import_vanilla_statistics(uuid, &mut data);
                 }
                 Ok(Some(data))
             }
@@ -153,6 +159,22 @@ impl ServerPlayerData {
                 // Continue with default data even if there's an error
                 Ok(None)
             }
+        }
+    }
+
+    /// Player files written by vanilla keep statistics in `players/stats/<uuid>.json`.
+    fn import_vanilla_statistics(&self, uuid: &uuid::Uuid, data: &mut NbtCompound) {
+        let Some(players_dir) = self.storage.get_data_path().parent() else {
+            return;
+        };
+        let Ok(text) =
+            std::fs::read_to_string(players_dir.join("stats").join(format!("{uuid}.json")))
+        else {
+            return;
+        };
+        match serde_json::from_str(&text) {
+            Ok(json) => statistics::from_vanilla_json(&json).write_nbt(data),
+            Err(err) => warn!("Couldn't read the vanilla statistics of {uuid}: {err}"),
         }
     }
 
