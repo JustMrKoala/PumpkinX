@@ -113,6 +113,20 @@ Limits:
 * A broken block sends its neighbours to everyone watching that chunk, not only to the player who broke it.
 * A client may show the filler block briefly when a block breaks, until the neighbour update arrives.
 
+## Villager trades
+
+Off by default, as in vanilla. In `pumpkinx.toml`:
+
+```toml
+[trades]
+unlimited = false
+price_penalty = true
+```
+
+`unlimited` makes the offers of villagers and wandering traders never run out, the way the InstaRestock plugin does. With `price_penalty = false`, trading an offer a lot no longer makes it more expensive. Both are applied to a merchant when a player opens its trade screen, and stay on it.
+
+Merchants that a restock plugin gave nearly unlimited uses get a demand that overflows once the plugin is gone, as it would in vanilla: after every other restock their prices can jump to a full stack. Keep `price_penalty = false` for a world that ran such a plugin.
+
 ## Building
 
 Needs Rust stable, and for PatchBukkit a JDK 25 (Gradle builds the Java bridge).
@@ -171,6 +185,7 @@ Start PumpkinX in the folder of a vanilla, Spigot, Paper or Purpur server. When 
 | `plugins/Keystone/` | Copied to `plugins/data/Keystone/` (players, balances, passwords, roles, shop) |
 | `plugins/floodgate/config.yml` | Bedrock players get Floodgate's UUIDs and name prefix |
 | An Orebfuscator jar | Server culling is switched on |
+| `plugins/InstaRestock/config.json` | `[trades]`: unlimited offers and the price penalty, as InstaRestock had them |
 
 The old files stay where they are. Offline mode players keep their data because PumpkinX uses the same offline UUIDs as vanilla.
 

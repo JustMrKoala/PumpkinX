@@ -345,11 +345,14 @@ impl WanderingTraderEntity {
 
     pub fn open_trading_screen(&self, player: &Arc<Player>) {
         if let Some(sync_id) = player.open_handled_screen(self, None) {
-            let offers = self
-                .offers
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone();
+            let offers = {
+                let mut offers = self
+                    .offers
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                crate::pumpkinx::adjust_trades(&mut offers);
+                offers.clone()
+            };
             self.send_trade_offers(player, sync_id, &offers);
         }
     }
