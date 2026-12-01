@@ -1,8 +1,9 @@
-//! First start in the folder of a vanilla, Spigot, Paper or Purpur server. Before `pumpkin.toml`
-//! exists, the settings in `server.properties` are carried over, the world keeps its Anvil
-//! region files, and the player lists and Keystone data are copied to where PumpkinX reads them.
-//! Nothing from the old server is changed or removed, so it can still be started from the
-//! same folder.
+//! Imports the folder of a vanilla, Spigot, Paper or Purpur server on the first start.
+//!
+//! Before `pumpkin.toml` exists, the settings in `server.properties` are carried over, the world
+//! keeps its Anvil region files, and the player lists and Keystone data are copied to where
+//! `PumpkinX` reads them. Nothing from the old server is changed or removed, so it can still be
+//! started from the same folder.
 
 use std::{
     fs,
@@ -184,100 +185,14 @@ fn apply_properties(config: &mut Table, properties: &[(String, String)]) {
     let mut port = None;
     let mut ip = None;
     for (key, value) in properties {
-        let flag = || Value::from(value == "true");
-        let number = || value.parse::<i64>().ok();
         match key.as_str() {
             "server-port" => port = value.parse::<u16>().ok(),
             "server-ip" => ip = Some(value.clone()).filter(|ip| !ip.is_empty()),
-            "level-seed" if !value.is_empty() => {
-                set(config, &["seed"], Value::from(value.as_str()))
-            }
-            "level-name" if !value.is_empty() => {
-                set(config, &["default_level_name"], Value::from(value.as_str()));
-            }
-            "difficulty" => {
-                if let Some(difficulty) = difficulty(value) {
-                    set(config, &["default_difficulty"], Value::from(difficulty));
+            _ => {
+                for (path, value) in setting(key, value) {
+                    set(config, path, value);
                 }
             }
-            "gamemode" => {
-                if let Some(gamemode) = gamemode(value) {
-                    set(config, &["default_gamemode"], Value::from(gamemode));
-                }
-            }
-            "force-gamemode" => set(config, &["force_gamemode"], flag()),
-            "hardcore" => set(config, &["hardcore"], flag()),
-            "allow-nether" => set(config, &["allow_nether"], flag()),
-            "white-list" => set(config, &["white_list"], flag()),
-            "enforce-whitelist" => set(config, &["enforce_whitelist"], flag()),
-            "accepts-transfers" => set(config, &["accepts_transfers"], flag()),
-            "spawn-protection" => {
-                if let Some(radius) = number() {
-                    set(config, &["spawn_protection"], Value::from(radius.max(0)));
-                }
-            }
-            "op-permission-level" => {
-                if let Some(level) = number() {
-                    set(
-                        config,
-                        &["op_permission_level"],
-                        Value::from(level.clamp(0, 4)),
-                    );
-                }
-            }
-            "pvp" => set(config, &["pvp", "enabled"], flag()),
-            "online-mode" => set(config, &["networking", "java", "online_mode"], flag()),
-            "prevent-proxy-connections" => set(
-                config,
-                &[
-                    "networking",
-                    "java",
-                    "authentication",
-                    "prevent_proxy_connections",
-                ],
-                flag(),
-            ),
-            "network-compression-threshold" => match value.parse::<i64>() {
-                Ok(threshold) if threshold < 0 => {
-                    set(
-                        config,
-                        &["networking", "java", "compression", "enabled"],
-                        Value::from(false),
-                    );
-                }
-                Ok(threshold) => set(
-                    config,
-                    &["networking", "java", "compression", "threshold"],
-                    Value::from(threshold),
-                ),
-                Err(_) => {}
-            },
-            "motd" | "max-players" | "view-distance" | "simulation-distance" => {
-                let field = match key.as_str() {
-                    "motd" => "motd",
-                    "max-players" => "max_players",
-                    "view-distance" => "view_distance",
-                    _ => "simulation_distance",
-                };
-                let value = if field == "motd" {
-                    Some(Value::from(value.as_str()))
-                } else {
-                    // Pumpkin accepts 2 to 64 chunks, vanilla allows 2 to 32.
-                    number().map(|n| {
-                        Value::from(if field == "max_players" {
-                            n.max(0)
-                        } else {
-                            n.clamp(2, 64)
-                        })
-                    })
-                };
-                if let Some(value) = value {
-                    for edition in ["java", "bedrock"] {
-                        set(config, &["networking", edition, field], value.clone());
-                    }
-                }
-            }
-            _ => {}
         }
     }
     if let Some(port) = port {
@@ -287,6 +202,82 @@ fn apply_properties(config: &mut Table, properties: &[(String, String)]) {
             &["networking", "java", "address"],
             Value::from(format!("{ip}:{port}")),
         );
+    }
+}
+
+/// Where one `server.properties` value goes in `pumpkin.toml`.
+fn setting(key: &str, value: &str) -> Vec<(&'static [&'static str], Value)> {
+    let flag = Value::from(value == "true");
+    let number = value.parse::<i64>().ok();
+    let one = |path: &'static [&'static str], value: Option<Value>| {
+        value.map(|value| vec![(path, value)]).unwrap_or_default()
+    };
+    // Pumpkin accepts 2 to 64 chunks, vanilla allows 2 to 32.
+    let distance = number.map(|n| Value::from(n.clamp(2, 64)));
+    let both_editions =
+        |java: &'static [&'static str], bedrock: &'static [&'static str], value: Option<Value>| {
+            value
+                .map(|value| vec![(java, value.clone()), (bedrock, value)])
+                .unwrap_or_default()
+        };
+    match key {
+        "level-seed" if !value.is_empty() => one(&["seed"], Some(Value::from(value))),
+        "level-name" if !value.is_empty() => one(&["default_level_name"], Some(Value::from(value))),
+        "difficulty" => one(&["default_difficulty"], difficulty(value).map(Value::from)),
+        "gamemode" => one(&["default_gamemode"], gamemode(value).map(Value::from)),
+        "force-gamemode" => one(&["force_gamemode"], Some(flag)),
+        "hardcore" => one(&["hardcore"], Some(flag)),
+        "allow-nether" => one(&["allow_nether"], Some(flag)),
+        "white-list" => one(&["white_list"], Some(flag)),
+        "enforce-whitelist" => one(&["enforce_whitelist"], Some(flag)),
+        "accepts-transfers" => one(&["accepts_transfers"], Some(flag)),
+        "spawn-protection" => one(&["spawn_protection"], number.map(|n| Value::from(n.max(0)))),
+        "op-permission-level" => one(
+            &["op_permission_level"],
+            number.map(|n| Value::from(n.clamp(0, 4))),
+        ),
+        "pvp" => one(&["pvp", "enabled"], Some(flag)),
+        "online-mode" => one(&["networking", "java", "online_mode"], Some(flag)),
+        "prevent-proxy-connections" => one(
+            &[
+                "networking",
+                "java",
+                "authentication",
+                "prevent_proxy_connections",
+            ],
+            Some(flag),
+        ),
+        "network-compression-threshold" => match number {
+            Some(threshold) if threshold < 0 => one(
+                &["networking", "java", "compression", "enabled"],
+                Some(Value::from(false)),
+            ),
+            threshold => one(
+                &["networking", "java", "compression", "threshold"],
+                threshold.map(Value::from),
+            ),
+        },
+        "motd" => both_editions(
+            &["networking", "java", "motd"],
+            &["networking", "bedrock", "motd"],
+            Some(Value::from(value)),
+        ),
+        "max-players" => both_editions(
+            &["networking", "java", "max_players"],
+            &["networking", "bedrock", "max_players"],
+            number.map(|n| Value::from(n.max(0))),
+        ),
+        "view-distance" => both_editions(
+            &["networking", "java", "view_distance"],
+            &["networking", "bedrock", "view_distance"],
+            distance,
+        ),
+        "simulation-distance" => both_editions(
+            &["networking", "java", "simulation_distance"],
+            &["networking", "bedrock", "simulation_distance"],
+            distance,
+        ),
+        _ => Vec::new(),
     }
 }
 
@@ -381,7 +372,10 @@ fn has_plugin(dir: &Path, name: &str) -> bool {
         entries.any(|entry| {
             entry.is_ok_and(|entry| {
                 let file = entry.file_name().to_string_lossy().to_lowercase();
-                file.ends_with(".jar") && file.contains(name)
+                Path::new(&file)
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("jar"))
+                    && file.contains(name)
             })
         })
     })

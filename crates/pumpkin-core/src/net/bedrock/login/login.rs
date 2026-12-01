@@ -85,13 +85,7 @@ impl BedrockClient {
         );
 
         let profile = GameProfile {
-            id: if bedrock_config.floodgate_uuids
-                && let Ok(xuid) = player_data.xuid.parse::<u64>()
-            {
-                Uuid::from_u64_pair(0, xuid)
-            } else {
-                Uuid::parse_str(&player_data.uuid).map_err(|_| LoginError::InvalidUuid)?
-            },
+            id: player_uuid(&player_data, bedrock_config.floodgate_uuids)?,
             name,
             properties: ArcSwap::new(Arc::new(Vec::new())),
             profile_actions: None,
@@ -227,6 +221,17 @@ impl BedrockClient {
 
         true
     }
+}
+
+/// The player's UUID, or the one Geyser's Floodgate gives them: zeroes followed by the XUID.
+fn player_uuid(
+    claims: &pumpkin_auth::jwt::PlayerClaims,
+    floodgate: bool,
+) -> Result<Uuid, LoginError> {
+    if floodgate && let Ok(xuid) = claims.xuid.parse::<u64>() {
+        return Ok(Uuid::from_u64_pair(0, xuid));
+    }
+    Uuid::parse_str(&claims.uuid).map_err(|_| LoginError::InvalidUuid)
 }
 
 #[cfg(test)]

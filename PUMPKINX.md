@@ -158,6 +158,24 @@ Passwords are stored as Argon2 hashes. After 5 failed logins an address is block
 
 PatchBukkit reads plugin jars from `plugins/data/patchbukkit/patchbukkit-plugins/`.
 
+## Moving from a vanilla or Paper server
+
+Start PumpkinX in the folder of a vanilla, Spigot, Paper or Purpur server. When `server.properties` is there and `pumpkin.toml` isn't, the first start imports it:
+
+| From | To |
+| --- | --- |
+| `server.properties` | `pumpkin.toml`: port, MOTD, online mode, player limit, view and simulation distance, difficulty, game mode, hardcore, whitelist, spawn protection, PvP, compression, seed |
+| Anvil region files | The world stays in Anvil (`[world.chunk] type = "anvil"`), so the old server can still open it |
+| `server-icon.png` | Used as the server icon |
+| `ops.json`, `whitelist.json`, `banned-players.json`, `banned-ips.json` | Copied to `data/` |
+| `plugins/Keystone/` | Copied to `plugins/data/Keystone/` (players, balances, passwords, roles, shop) |
+| `plugins/floodgate/config.yml` | Bedrock players get Floodgate's UUIDs and name prefix |
+| An Orebfuscator jar | Server culling is switched on |
+
+The old files stay where they are. Offline mode players keep their data because PumpkinX uses the same offline UUIDs as vanilla.
+
+Not carried over: other plugins and their data, `bukkit.yml`, `spigot.yml` and the Paper and Purpur configs. Pumpkin's Bedrock support only speaks NetherNet and one Bedrock version, so it doesn't replace everything Geyser did.
+
 ## Multiversion status
 
 Tested with offline-mode bots (`node-minecraft-protocol`):
