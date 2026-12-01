@@ -77,6 +77,32 @@ pub fn chain_tick_budget_ms() -> u32 {
     CHAIN_TICK_BUDGET_MS.load(Ordering::Acquire)
 }
 
+static UNLIMITED_TRADES: AtomicBool = AtomicBool::new(false);
+static TRADE_PRICE_PENALTY: AtomicBool = AtomicBool::new(true);
+
+/// `unlimited` makes villager and wandering trader offers never run out. Without
+/// `price_penalty`, demand no longer raises their prices.
+pub fn set_trades(unlimited: bool, price_penalty: bool) {
+    UNLIMITED_TRADES.store(unlimited, Ordering::Release);
+    TRADE_PRICE_PENALTY.store(price_penalty, Ordering::Release);
+}
+
+/// Applies the trade settings to a merchant's offers. Runs when a player opens the trade
+/// screen, and the change stays on the merchant.
+pub fn adjust_trades(offers: &mut [pumpkin_protocol::java::client::play::MerchantOffer]) {
+    let unlimited = UNLIMITED_TRADES.load(Ordering::Acquire);
+    let flat_prices = !TRADE_PRICE_PENALTY.load(Ordering::Acquire);
+    for offer in offers {
+        if unlimited {
+            offer.max_uses = i32::MAX;
+            offer.uses = 0;
+        }
+        if flat_prices {
+            offer.demand = 0;
+        }
+    }
+}
+
 static UNLOGGED_COMMANDS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
 
 /// Commands whose arguments are secret, like passwords. Players running them aren't logged.

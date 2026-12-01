@@ -117,18 +117,67 @@ pub fn import_vanilla_server(dir: &Path) -> ImportReport {
         &KEYSTONE_FILES,
         &mut report,
     );
-    if !dir.join("pumpkinx.toml").exists() && has_plugin(dir, "orebfuscator") {
-        // Server culling does what Orebfuscator did: hide ores and caves from x-ray.
-        match fs::write(dir.join("pumpkinx.toml"), "[culling]\nenabled = true\n") {
-            Ok(()) => report
-                .notes
-                .push("Orebfuscator was installed, so server culling is on".to_string()),
-            Err(err) => report
-                .warnings
-                .push(format!("Couldn't write pumpkinx.toml: {err}")),
-        }
+    if !dir.join("pumpkinx.toml").exists() {
+        write_pumpkinx_settings(dir, &mut report);
     }
     report
+}
+
+/// Turns on the `PumpkinX` features that replace plugins the server had.
+fn write_pumpkinx_settings(dir: &Path, report: &mut ImportReport) {
+    let mut settings = Table::new();
+    if has_plugin(dir, "orebfuscator") {
+        // Server culling does what Orebfuscator did: hide ores and caves from x-ray.
+        set(&mut settings, &["culling", "enabled"], Value::Boolean(true));
+        report
+            .notes
+            .push("Orebfuscator was installed, so server culling is on".to_string());
+    }
+    if has_plugin(dir, "instarestock")
+        && let Some((unlimited, price_penalty)) =
+            instarestock_settings(&dir.join("plugins/InstaRestock/config.json"))
+    {
+        set(
+            &mut settings,
+            &["trades", "unlimited"],
+            Value::Boolean(unlimited),
+        );
+        set(
+            &mut settings,
+            &["trades", "price_penalty"],
+            Value::Boolean(price_penalty),
+        );
+        report
+            .notes
+            .push("Took the villager trade settings over from InstaRestock".to_string());
+    }
+    if settings.is_empty() {
+        return;
+    }
+    let written = toml::to_string(&settings)
+        .map_err(|err| err.to_string())
+        .and_then(|text| fs::write(dir.join("pumpkinx.toml"), text).map_err(|err| err.to_string()));
+    if let Err(err) = written {
+        report
+            .warnings
+            .push(format!("Couldn't write pumpkinx.toml: {err}"));
+    }
+}
+
+/// `(unlimited, price_penalty)` from the `config.json` of `InstaRestock`. A limited number of trades
+/// per restock has no counterpart, so only its unlimited mode carries over.
+fn instarestock_settings(path: &Path) -> Option<(bool, bool)> {
+    let json: serde_json::Value = fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    if json["uninstallMode"].as_bool() == Some(true) {
+        return None;
+    }
+    let max_trades = json["maxTrades"].as_i64().unwrap_or(i64::from(i32::MAX));
+    let unlimited = max_trades <= 0 || max_trades == i64::from(i32::MAX);
+    let price_penalty = !json["disablePricePenalty"].as_bool().unwrap_or(true);
+    Some((unlimited, price_penalty))
 }
 
 /// Reads a Java `.properties` file: `key=value` lines with backslash escapes.

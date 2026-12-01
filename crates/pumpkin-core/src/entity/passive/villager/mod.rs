@@ -1318,11 +1318,14 @@ impl VillagerEntity {
     pub fn open_trading_screen(&self, player: &Arc<Player>) {
         // Open the merchant screen and then send the current offers packet
         if let Some(sync_id) = player.open_handled_screen(self, None) {
-            let offers = self
-                .offers
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone();
+            let offers = {
+                let mut offers = self
+                    .offers
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                crate::pumpkinx::adjust_trades(&mut offers);
+                offers.clone()
+            };
             let villager_data = *self
                 .villager_data
                 .lock()

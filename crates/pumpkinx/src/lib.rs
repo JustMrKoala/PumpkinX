@@ -45,6 +45,10 @@ impl PumpkinX {
     /// Hooks that must exist before players connect.
     pub fn on_server_created(&self, server: &Arc<Server>) {
         pumpkin_core::pumpkinx::set_server_culling(self.running.culling.enabled);
+        pumpkin_core::pumpkinx::set_trades(
+            self.running.trades.unlimited,
+            self.running.trades.price_penalty,
+        );
         let explosions = &self.running.explosions;
         pumpkin_core::pumpkinx::set_chain_explosions(
             if explosions.merge_chains {
@@ -69,7 +73,9 @@ impl PumpkinX {
             if server.advanced_config.plugins.enabled {
                 patchbukkit::start(server).await;
             } else {
-                tracing::warn!("PatchBukkit is enabled, but the plugin system is off in pumpkin.toml");
+                tracing::warn!(
+                    "PatchBukkit is enabled, but the plugin system is off in pumpkin.toml"
+                );
             }
         }
         if self.running.dashboard.enabled {

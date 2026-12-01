@@ -18,6 +18,7 @@ pub struct PumpkinXConfig {
     pub keystone: KeystoneConfig,
     pub explosions: ExplosionsConfig,
     pub culling: CullingConfig,
+    pub trades: TradesConfig,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -74,6 +75,24 @@ pub struct CullingConfig {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
+pub struct TradesConfig {
+    /// Villager and wandering trader offers never run out, like the `InstaRestock` plugin.
+    pub unlimited: bool,
+    /// Trading an offer a lot makes it more expensive after the next restock, as in vanilla.
+    pub price_penalty: bool,
+}
+
+impl Default for TradesConfig {
+    fn default() -> Self {
+        Self {
+            unlimited: false,
+            price_penalty: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ExplosionsConfig {
     /// Turn big TNT clusters into one blast that spreads over many ticks, instead of one
     /// entity and one explosion per TNT block. Craters differ from vanilla.
@@ -111,6 +130,7 @@ impl Default for PumpkinXConfig {
             keystone: KeystoneConfig::default(),
             explosions: ExplosionsConfig::default(),
             culling: CullingConfig::default(),
+            trades: TradesConfig::default(),
         }
     }
 }
