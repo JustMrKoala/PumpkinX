@@ -274,7 +274,11 @@ impl ChunkData {
         let mut max_y_section = min_y_section;
         if let Some(sections_list) = root_tag.get_list("sections") {
             for section_tag in sections_list {
-                if let pumpkin_nbt::tag::NbtTag::Compound(section_compound) = section_tag {
+                // Vanilla also saves the light of the section above the world, without blocks
+                // or biomes. It isn't part of the chunk.
+                if let pumpkin_nbt::tag::NbtTag::Compound(section_compound) = section_tag
+                    && (section_compound.has("block_states") || section_compound.has("biomes"))
+                {
                     let y = section_y(section_compound) as i8;
                     if y > max_y_section {
                         max_y_section = y;
@@ -1539,6 +1543,23 @@ mod tests {
         assert_eq!(
             chunk.section.get_block_absolute_y(0, 0, 0),
             Some(Block::DIRT.default_state.id)
+        );
+    }
+
+    #[test]
+    fn the_light_section_above_the_world_adds_no_height() {
+        use crate::chunk::ChunkData;
+        use pumpkin_util::math::vector2::Vector2;
+
+        let mut light_only = NbtCompound::new();
+        light_only.put_int("Y", -3);
+        light_only.put("SkyLight", NbtTag::ByteArray(vec![-1; 2048].into()));
+        let mut root = test_chunk(vec![test_section(-4, "minecraft:stone", true), light_only]);
+        root.root_tag.put_int("yPos", -4);
+        let chunk = ChunkData::from_bytes(&root.write(), Vector2::new(0, 0)).expect("parses");
+        assert_eq!(
+            chunk.section.block_sections.read().map(|s| s.len()).ok(),
+            Some(1)
         );
     }
 
