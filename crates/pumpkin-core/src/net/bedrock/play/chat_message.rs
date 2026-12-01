@@ -16,7 +16,12 @@ impl BedrockClient {
 
         send_cancellable! {{
             server;
-            PlayerChatEvent::new(player.clone(), packet.message.into_owned(), vec![], None);
+            PlayerChatEvent::new(
+                player.clone(),
+                packet.message.into_owned(),
+                server.get_all_players(),
+                None,
+            );
 
             'after: {
                 info!("<chat> {}: {}", gameprofile.name, event.message);

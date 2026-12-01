@@ -45,7 +45,8 @@ impl JavaClient {
             PlayerChatEvent::new(
                 player.clone(),
                 chat_message.message.to_string(),
-                vec![],
+                // Plugins that format chat themselves send it to exactly these players.
+                server.get_all_players(),
                 chat_message.signature.map(<[u8]>::to_vec),
             );
 
