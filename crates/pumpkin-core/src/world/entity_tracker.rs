@@ -9,7 +9,6 @@ use bytes::BufMut;
 use crossbeam::atomic::AtomicCell;
 use dashmap::DashMap;
 use pumpkin_data::entity::EntityType;
-use pumpkin_data::packet::CURRENT_MC_VERSION;
 use pumpkin_protocol::bedrock::client::CSetActorMotion;
 use pumpkin_protocol::bedrock::client::move_actor_delta::{
     CMoveActorDelta, MOVE_ACTOR_DELTA_FLAG_HAS_HEAD_YAW, MOVE_ACTOR_DELTA_FLAG_HAS_PITCH,
@@ -31,6 +30,7 @@ use pumpkin_util::GameMode;
 use pumpkin_util::math::vector2::Vector2;
 use pumpkin_util::math::vector3::Vector3;
 use pumpkin_util::math::{pack_degrees, position::chunk_section_from_pos};
+use pumpkin_util::version::JavaMinecraftVersion;
 use pumpkin_world::cylindrical_chunk_iterator::Cylindrical;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -39,7 +39,6 @@ use uuid::Uuid;
 use crate::entity::player::Player;
 use crate::entity::{Entity, EntityBase};
 use crate::net::ClientPlatform;
-use crate::net::java::JavaClient;
 use crate::world::World;
 use crate::world::chunker::get_view_distance;
 
@@ -696,7 +695,7 @@ impl TrackedEntity {
             let target_id = target_entity.entity_id;
 
             if let ClientPlatform::Java(client) = player.client.as_ref() {
-                let version = CURRENT_MC_VERSION;
+                let version = client.payload_version();
                 let mut buf = Vec::new();
                 for meta in [
                     Metadata::new(
@@ -712,9 +711,7 @@ impl TrackedEntity {
                 }
                 buf.put_u8(255);
                 let meta_packet = CSetEntityMetadata::new(target_id.into(), buf.into());
-                if let Ok(packet_data) =
-                    JavaClient::serialize_packet_for_version(&meta_packet, version)
-                {
+                if let Ok(packet_data) = client.serialize_packet(&meta_packet) {
                     client.try_enqueue_packet(packet_data);
                 }
 
@@ -767,7 +764,7 @@ impl TrackedEntity {
         }
 
         if let ClientPlatform::Java(client) = player.client.as_ref() {
-            let version = CURRENT_MC_VERSION;
+            let version = client.payload_version();
             if let Some(non_default) = self
                 .entity
                 .get_entity()
@@ -775,8 +772,7 @@ impl TrackedEntity {
                 .get_non_default_values_for_version(&version)
             {
                 let packet = CSetEntityMetadata::new(self.entity_id.into(), non_default);
-                if let Ok(packet_data) = JavaClient::serialize_packet_for_version(&packet, version)
-                {
+                if let Ok(packet_data) = client.serialize_packet(&packet) {
                     client.try_enqueue_packet(packet_data);
                 }
             }
@@ -1074,6 +1070,20 @@ impl TrackedEntity {
             return;
         }
         World::broadcast_java_players(packet, seen_by.values());
+    }
+
+    /// Sends entity data to the tracking players and `own_player`, encoded per client version.
+    pub fn send_metadata_to_tracking_players(
+        &self,
+        entity_id: i32,
+        own_player: Option<&Arc<Player>>,
+        encode: impl Fn(&JavaMinecraftVersion) -> Option<Box<[u8]>>,
+    ) {
+        let seen_by = self
+            .seen_by
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        World::broadcast_java_metadata(entity_id, seen_by.values().chain(own_player), encode);
     }
 
     pub fn send_to_tracking_players_bedrock<P: BClientPacket + Sync>(

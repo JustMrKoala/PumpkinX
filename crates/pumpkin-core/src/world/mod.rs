@@ -1206,6 +1206,37 @@ impl World {
         }
     }
 
+    /// Sends entity data to each Java player encoded for that player's own version, since
+    /// tracked data indices and item stacks differ between versions. `encode` runs once
+    /// per version and returns the entries with their terminator.
+    pub(crate) fn broadcast_java_metadata<'a>(
+        entity_id: i32,
+        players: impl Iterator<Item = &'a Arc<Player>>,
+        encode: impl Fn(&JavaMinecraftVersion) -> Option<Box<[u8]>>,
+    ) {
+        let mut encoded: Vec<(JavaMinecraftVersion, Option<bytes::Bytes>)> = Vec::new();
+        for player in players {
+            let ClientPlatform::Java(client) = player.client.as_ref() else {
+                continue;
+            };
+            let version = client.payload_version();
+            let data = if let Some((_, data)) = encoded.iter().find(|(v, _)| *v == version) {
+                data.clone()
+            } else {
+                let data = encode(&version).and_then(|buf| {
+                    client
+                        .serialize_packet(&CSetEntityMetadata::new(entity_id.into(), buf))
+                        .ok()
+                });
+                encoded.push((version, data.clone()));
+                data
+            };
+            if let Some(data) = data {
+                client.try_enqueue_packet(data);
+            }
+        }
+    }
+
     pub fn broadcast_java_clients<'a, P: ClientPacket>(
         packet: &P,
         recipients: impl Iterator<Item = &'a JavaClient>,
@@ -1465,22 +1496,13 @@ impl World {
         be_packet: &B,
     ) {
         let players = self.players.load();
-        let mut java_recipients = Vec::new();
-        let mut bedrock_recipients = Vec::new();
+        let recipients = || {
+            players
+                .iter()
+                .filter(|p| !except.contains(&p.gameprofile.id))
+        };
 
-        for p in players.iter() {
-            if except.contains(&p.gameprofile.id) {
-                continue;
-            }
-            match p.client.as_ref() {
-                ClientPlatform::Java(java_client) => java_recipients.push(java_client),
-                ClientPlatform::Bedrock(be_client) => bedrock_recipients.push(be_client),
-                ClientPlatform::SimulatedPlayer(_) => {}
-            }
-        }
-
-        if !java_recipients.is_empty() {
-            let version = CURRENT_MC_VERSION;
+        Self::broadcast_java_metadata(entity_id, recipients(), |version| {
             let mut buf = Vec::new();
             for meta in [
                 Metadata::new(
@@ -1492,14 +1514,17 @@ impl World {
                     skin_parts,
                 ),
             ] {
-                let _ = meta.write(&mut buf, &version);
+                let _ = meta.write(&mut buf, version);
             }
             buf.put_u8(255);
-            let packet = CSetEntityMetadata::new(entity_id.into(), buf.into());
-            Self::broadcast_java_clients(&packet, java_recipients.into_iter());
-        }
+            Some(buf.into())
+        });
 
-        Self::broadcast_bedrock_grouped(be_packet, bedrock_recipients.into_iter());
+        let bedrock_recipients = recipients().filter_map(|p| match p.client.as_ref() {
+            ClientPlatform::Bedrock(be_client) => Some(be_client),
+            ClientPlatform::Java(_) | ClientPlatform::SimulatedPlayer(_) => None,
+        });
+        Self::broadcast_bedrock_grouped(be_packet, bedrock_recipients);
     }
 
     /// Broadcasts a packet to all connected players within the world, excluding the specified players.
@@ -4378,6 +4403,10 @@ impl World {
 
         // Spawn players for our client.
         let id = player.gameprofile.id;
+        let payload_version = match player.client.as_ref() {
+            ClientPlatform::Java(java_client) => java_client.payload_version(),
+            ClientPlatform::Bedrock(_) | ClientPlatform::SimulatedPlayer(_) => CURRENT_MC_VERSION,
+        };
         for existing_player in self
             .players
             .load()
@@ -4395,14 +4424,14 @@ impl World {
                     pumpkin_data::tracked_data::player::PLAYER_MODE_CUSTOMISATION,
                     config.skin_parts,
                 );
-                let _ = meta.write(&mut buf, &CURRENT_MC_VERSION);
+                let _ = meta.write(&mut buf, &payload_version);
             };
             {
                 let meta = Metadata::new(
                     pumpkin_data::tracked_data::player::PLAYER_MODE_CUSTOMIZATION_ID,
                     config.skin_parts,
                 );
-                let _ = meta.write(&mut buf, &CURRENT_MC_VERSION);
+                let _ = meta.write(&mut buf, &payload_version);
             };
             drop(config);
             // END

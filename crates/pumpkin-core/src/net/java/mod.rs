@@ -795,6 +795,16 @@ impl JavaClient {
         pumpkin_protocol::java::packet_encoder::serialize_packet(packet, &version)
     }
 
+    /// The version to encode version dependent payloads such as entity data for.
+    /// The packet itself keeps the `CURRENT_MC_VERSION` framing; the translator only
+    /// renames its id.
+    pub fn payload_version(&self) -> JavaMinecraftVersion {
+        match self.version.load() {
+            JavaMinecraftVersion::Unknown => CURRENT_MC_VERSION,
+            version => version,
+        }
+    }
+
     pub fn serialize_packet<P: ClientPacket>(&self, packet: &P) -> Result<Bytes, WritingError> {
         Self::serialize_packet_for_version(packet, CURRENT_MC_VERSION)
     }

@@ -27,7 +27,6 @@ use pumpkin_data::dimension::Dimension;
 use pumpkin_data::entity::{EntityAttachments, EntityStatus};
 use pumpkin_data::fluid::Fluid;
 use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::packet::CURRENT_MC_VERSION;
 use pumpkin_data::tag::{self, Taggable};
 use pumpkin_data::tracked_data;
 use pumpkin_data::{Block, BlockDirection};
@@ -959,7 +958,7 @@ pub trait EntityBase: Send + Sync + std::any::Any {
 
     fn send_java_spawn_packet(&self, client: &JavaClient) {
         let entity = self.get_entity();
-        let metadata = self.java_spawn_metadata(CURRENT_MC_VERSION);
+        let metadata = self.java_spawn_metadata(client.payload_version());
         let spawn_packet = entity.create_spawn_packet();
         if let Ok(data) = client.serialize_packet(&spawn_packet) {
             client.try_enqueue_packet(data);
@@ -4550,21 +4549,24 @@ impl Entity {
         }
     }
 
-    fn send_java_metadata_packet(&self, world: &World, packet: &CSetEntityMetadata) {
+    /// Sends entity data to this entity's Java viewers, the entity itself included when it is
+    /// a player, encoded per viewer version.
+    fn send_java_metadata(
+        &self,
+        world: &World,
+        encode: impl Fn(&JavaMinecraftVersion) -> Option<Box<[u8]>>,
+    ) {
         if let Some(tracked) = world.entity_tracker.get_tracked_entity(self.entity_id) {
-            tracked.send_to_tracking_players(packet, world);
-            if let Some(player) = tracked.entity.get_player() {
-                player.try_send_client_packet(packet);
-            } else if self.entity_type == &EntityType::PLAYER
-                && let Some(player) = world.get_player_by_id(self.entity_id)
-            {
-                player.try_send_client_packet(packet);
-            }
+            let own_player = (tracked.entity.get_player().is_some()
+                || self.entity_type == &EntityType::PLAYER)
+                .then(|| world.get_player_by_id(self.entity_id))
+                .flatten();
+            tracked.send_metadata_to_tracking_players(self.entity_id, own_player.as_ref(), encode);
         } else {
             let players = world.players.load();
             let chunk_pos = self.chunk_pos.load();
-            World::broadcast_java_players(
-                packet,
+            World::broadcast_java_metadata(
+                self.entity_id,
                 players.iter().filter(|player| {
                     player.entity_id() == self.entity_id
                         || player
@@ -4572,6 +4574,7 @@ impl Entity {
                             .load()
                             .is_within_distance(chunk_pos.x, chunk_pos.y)
                 }),
+                encode,
             );
         }
     }
@@ -4584,16 +4587,17 @@ impl Entity {
         bedrock_meta: Option<&SyncedActorDataList>,
     ) {
         let world = self.world.load();
-        let version = CURRENT_MC_VERSION;
-        let mut buf = Vec::new();
-        for m in meta {
-            let _ = m.write(&mut buf, &version);
-        }
-        if !buf.is_empty() {
+        self.send_java_metadata(&world, |version| {
+            let mut buf = Vec::new();
+            for m in meta {
+                let _ = m.write(&mut buf, version);
+            }
+            if buf.is_empty() {
+                return None;
+            }
             buf.put_u8(255);
-            let packet = CSetEntityMetadata::new(self.entity_id.into(), buf.into());
-            self.send_java_metadata_packet(&world, &packet);
-        }
+            Some(buf.into())
+        });
 
         if let Some(bedrock_meta) = bedrock_meta {
             self.send_bedrock_actor_data(bedrock_meta);
@@ -4620,11 +4624,9 @@ impl Entity {
             return;
         }
 
-        let version = CURRENT_MC_VERSION;
-        if let Some(buf) = self.synched_data.pack_dirty_for_version(&version) {
-            let packet = CSetEntityMetadata::new(self.entity_id.into(), buf);
-            self.send_java_metadata_packet(&world, &packet);
-        }
+        self.send_java_metadata(&world, |version| {
+            self.synched_data.pack_dirty_for_version(version)
+        });
         self.synched_data.clear_dirty();
     }
 
@@ -4637,14 +4639,10 @@ impl Entity {
     /// again even though nothing became dirty on our side.
     pub fn refresh_synced_data(&self) {
         let world = self.world.load();
-        let version = CURRENT_MC_VERSION;
-        if let Some(buf) = self
-            .synched_data
-            .get_non_default_values_for_version(&version)
-        {
-            let packet = CSetEntityMetadata::new(self.entity_id.into(), buf);
-            self.send_java_metadata_packet(&world, &packet);
-        }
+        self.send_java_metadata(&world, |version| {
+            self.synched_data
+                .get_non_default_values_for_version(version)
+        });
         self.synched_data.clear_dirty();
     }
 

@@ -1,11 +1,12 @@
 use pumpkin_data::dye_color::DyeColor;
-use pumpkin_data::packet::CURRENT_MC_VERSION;
 use pumpkin_data::tracked_data::{self, TrackedData};
 use pumpkin_protocol::VarInt;
 use pumpkin_protocol::bedrock::client::set_actor_data::{
     MetadataValue, SyncedActorDataList, entity_data_flag, entity_data_key,
 };
-use pumpkin_protocol::java::client::play::{CSetEntityMetadata, Metadata};
+use pumpkin_protocol::java::client::play::Metadata;
+
+use crate::world::World;
 use pumpkin_util::version::JavaMinecraftVersion;
 
 use crate::entity::Entity;
@@ -432,13 +433,18 @@ impl MobMetadata {
         if !self.bedrock_data.0.is_empty() {
             entity.send_bedrock_actor_data(&self.bedrock_data);
         }
-        if let Some(java_bytes) = self.to_java_spawn_metadata(CURRENT_MC_VERSION) {
-            let meta_packet = CSetEntityMetadata::new(entity.entity_id.into(), java_bytes);
-            entity
-                .world
-                .load()
-                .broadcast_to_chunk(entity.chunk_pos.load(), &meta_packet);
-        }
+        let world = entity.world.load();
+        let players = world.players.load();
+        let chunk_pos = entity.chunk_pos.load();
+        World::broadcast_java_metadata(
+            entity.entity_id,
+            players.iter().filter(|p| {
+                p.watched_section
+                    .load()
+                    .is_within_distance(chunk_pos.x, chunk_pos.y)
+            }),
+            |version| self.to_java_spawn_metadata(*version),
+        );
     }
 }
 
