@@ -3671,7 +3671,9 @@ impl World {
             was_lan_broadcasting_intended: true,
             xbox_live_broadcast_setting: GamePublishSetting::Public,
             platform_broadcast_setting: GamePublishSetting::Public,
-            commands_enabled: level_info.allow_commands,
+            // Like the dedicated server: the client refuses every slash command otherwise,
+            // and the server checks command permissions itself.
+            commands_enabled: true,
             is_texture_packs_required: false,
             rule_data: Vec::new(),
             experiments: Experiments {
