@@ -375,6 +375,9 @@ impl PlayerAdvancement {
 
     /// Registers listeners for any incomplete criteria of the given advancement.
     pub fn register_listeners(&mut self, advancement: &'static Advancement) {
+        if !self.manager.enabled {
+            return;
+        }
         if let Some(progress) = self.progress.map.get(advancement) {
             if !progress.is_done() {
                 for criterion_def in advancement.criteria_definitions {
@@ -572,6 +575,9 @@ impl PlayerAdvancement {
 
     /// Flushes any pending advancement state down to the client.
     pub fn flush_dirty(&mut self, player: &Player, show_advancement: bool) {
+        if !self.manager.enabled {
+            return;
+        }
         if self.is_first_packet
             || !self.roots_to_update.is_empty()
             || !self.progress_changed.is_empty()
@@ -634,6 +640,9 @@ impl PlayerAdvancement {
         criterion: &str,
     ) -> AdvancementAward {
         let mut result = AdvancementAward::default();
+        if !self.manager.enabled {
+            return result;
+        }
         let (granted, now_done) = {
             let progress = self.progress.get_mut_or_start_progress(advancement);
             let was_done = progress.is_done();
@@ -670,12 +679,12 @@ impl PlayerAdvancement {
         }
 
         if let Some(server) = player.world().server.upgrade() {
-            let mut event =
+            let event =
                 crate::plugin::api::events::player::player_advancement_done::PlayerAdvancementDoneEvent::new(
                     player.clone(),
                     advancement.id.to_string(),
                 );
-            server.plugin_manager.fire_blocking(&server, &mut event);
+            server.plugin_manager.fire_blocking(&server, event);
         }
         Self::grant_reward(player, advancement.reward);
         if let Some(display) = advancement.display
@@ -820,7 +829,7 @@ mod tests {
     #[test]
     fn new_player_advancement() {
         let temp_dir = tempdir().unwrap();
-        let manager = Arc::new(AdvancementManager::new(temp_dir.path(), true));
+        let manager = Arc::new(AdvancementManager::new(temp_dir.path(), true, true));
         let id = Uuid::new_v4();
         let pa = PlayerAdvancement::new(manager, id);
         assert!(pa.is_save_enabled());
@@ -832,7 +841,7 @@ mod tests {
     #[test]
     fn get_or_start_progress() {
         let temp_dir = tempdir().unwrap();
-        let manager = Arc::new(AdvancementManager::new(temp_dir.path(), true));
+        let manager = Arc::new(AdvancementManager::new(temp_dir.path(), true, true));
         let id = Uuid::new_v4();
         let mut pa = PlayerAdvancement::new(manager, id);
         let adv = Advancement::STORY_ROOT;
@@ -843,10 +852,33 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn disabled_advancements_preserve_saved_progress_and_reject_awards() {
+        let temp_dir = tempdir().unwrap();
+        let id = Uuid::new_v4();
+        let manager = Arc::new(AdvancementManager::new(temp_dir.path(), true, true));
+        let mut enabled = PlayerAdvancement::new(manager, id);
+        let advancement = Advancement::STORY_ROOT;
+        assert!(enabled.award(advancement, "crafting_table").completed);
+        enabled.save().await.unwrap();
+        let saved = std::fs::read(&enabled.path).unwrap();
+
+        let manager = Arc::new(AdvancementManager::new(temp_dir.path(), false, true));
+        let mut disabled = PlayerAdvancement::new(manager, id);
+        disabled.load().unwrap();
+        disabled.register_listeners(advancement);
+        assert!(disabled.active_listeners.is_empty());
+        assert!(disabled.progress.is_empty());
+        assert!(!disabled.award(advancement, "crafting_table").awarded);
+        assert!(disabled.progress.is_empty());
+        disabled.save().await.unwrap();
+        assert_eq!(std::fs::read(&disabled.path).unwrap(), saved);
+    }
+
     #[test]
     fn revoke_advancement() {
         let temp_dir = tempdir().unwrap();
-        let manager = Arc::new(AdvancementManager::new(temp_dir.path(), true));
+        let manager = Arc::new(AdvancementManager::new(temp_dir.path(), true, true));
         let id = Uuid::new_v4();
         let mut pa = PlayerAdvancement::new(manager, id);
         let adv = Advancement::STORY_ROOT;
@@ -862,7 +894,7 @@ mod tests {
     #[tokio::test]
     async fn save_advancement_progress() {
         let temp_dir = tempdir().unwrap();
-        let manager = Arc::new(AdvancementManager::new(temp_dir.path(), true));
+        let manager = Arc::new(AdvancementManager::new(temp_dir.path(), true, true));
         let id = Uuid::new_v4();
         let mut pa = PlayerAdvancement::new(manager, id);
 
@@ -892,7 +924,7 @@ mod tests {
     #[tokio::test]
     async fn load_vanilla_advancements() {
         let temp_dir = tempdir().unwrap();
-        let manager = Arc::new(AdvancementManager::new(temp_dir.path(), true));
+        let manager = Arc::new(AdvancementManager::new(temp_dir.path(), true, true));
         let mut pa = PlayerAdvancement::new(manager, Uuid::new_v4());
         let adv = Advancement::STORY_ROOT;
         let vanilla = format!(
@@ -908,7 +940,7 @@ mod tests {
     #[tokio::test]
     async fn save_disabled() {
         let temp_dir = tempdir().unwrap();
-        let manager = Arc::new(AdvancementManager::new(temp_dir.path(), false));
+        let manager = Arc::new(AdvancementManager::new(temp_dir.path(), true, false));
         let id = Uuid::new_v4();
         let mut pa = PlayerAdvancement::new(manager, id);
 
@@ -933,7 +965,7 @@ mod tests {
     #[tokio::test]
     async fn load_nonexistent_file() {
         let temp_dir = tempdir().unwrap();
-        let manager = Arc::new(AdvancementManager::new(temp_dir.path(), true));
+        let manager = Arc::new(AdvancementManager::new(temp_dir.path(), true, true));
         let id = Uuid::new_v4();
         let mut pa = PlayerAdvancement::new(manager, id);
 
@@ -948,7 +980,7 @@ mod tests {
     #[tokio::test]
     async fn load_advancement_progress() {
         let temp_dir = tempdir().unwrap();
-        let manager = Arc::new(AdvancementManager::new(temp_dir.path(), true));
+        let manager = Arc::new(AdvancementManager::new(temp_dir.path(), true, true));
 
         let id = Uuid::new_v4();
         let mut pa = PlayerAdvancement::new(manager, id);
@@ -976,7 +1008,7 @@ mod tests {
         let temp_dir = tempdir().unwrap();
 
         // Create and save advancements
-        let manager = Arc::new(AdvancementManager::new(temp_dir.path(), true));
+        let manager = Arc::new(AdvancementManager::new(temp_dir.path(), true, true));
         let id = Uuid::new_v4();
         let mut pa = PlayerAdvancement::new(manager.clone(), id);
 
@@ -1008,7 +1040,7 @@ mod tests {
     #[tokio::test]
     async fn load_invalid_advancement_id() {
         let temp_dir = tempdir().unwrap();
-        let manager = Arc::new(AdvancementManager::new(temp_dir.path(), true));
+        let manager = Arc::new(AdvancementManager::new(temp_dir.path(), true, true));
 
         // Create a JSON file with invalid advancement ID
         let mut criteria = HashMap::new();
@@ -1042,7 +1074,7 @@ mod tests {
     #[tokio::test]
     async fn save_multiple_advancements() {
         let temp_dir = tempdir().unwrap();
-        let manager = Arc::new(AdvancementManager::new(temp_dir.path(), true));
+        let manager = Arc::new(AdvancementManager::new(temp_dir.path(), true, true));
         let id = Uuid::new_v4();
         let mut pa = PlayerAdvancement::new(manager, id);
 
@@ -1073,7 +1105,7 @@ mod tests {
     #[tokio::test]
     async fn ignore_loading() {
         let temp_dir = tempdir().unwrap();
-        let manager = Arc::new(AdvancementManager::new(temp_dir.path(), false));
+        let manager = Arc::new(AdvancementManager::new(temp_dir.path(), true, false));
 
         let id = Uuid::new_v4();
         let mut pa = PlayerAdvancement::new(manager, id);
@@ -1095,7 +1127,7 @@ mod tests {
     #[test]
     fn active_listeners_lifecycle() {
         let temp_dir = tempdir().unwrap();
-        let manager = Arc::new(AdvancementManager::new(temp_dir.path(), true));
+        let manager = Arc::new(AdvancementManager::new(temp_dir.path(), true, true));
         let id = Uuid::new_v4();
         let mut pa = PlayerAdvancement::new(manager, id);
 

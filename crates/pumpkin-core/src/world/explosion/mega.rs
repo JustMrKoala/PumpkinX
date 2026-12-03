@@ -19,15 +19,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pumpkin_data::{Block, BlockState, BlockStateId};
+use pumpkin_data::{Block, BlockState, BlockStateId, fluid::Fluid, item_stack::ItemStack};
 use pumpkin_util::math::{position::BlockPos, vector2::Vector2, vector3::Vector3};
 use pumpkin_world::chunk::ChunkData;
 use rand::RngExt;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::{
-    BlockFlags, BlockInteraction, DefaultExplosionDamageCalculator, Explosion, RayBlock,
-    StackCollector, World,
+    BlockFlags, BlockInteraction, DefaultExplosionDamageCalculator, Explosion, ExplosionChunks,
+    ExplosionDamageCalculator, World, add_or_append_stack,
 };
 use crate::{
     block::{ExplodeArgs, collect_loot},
@@ -36,6 +36,58 @@ use crate::{
 };
 
 type ChunkCache = FxHashMap<Vector2<i32>, Option<Arc<ChunkData>>>;
+
+/// What the blast needs to know about a block.
+#[derive(Clone, Copy)]
+struct RayBlock {
+    block: &'static Block,
+    state: &'static BlockState,
+    /// Air without fluid: the wave passes through without touching it.
+    empty: bool,
+    resistance: Option<f32>,
+}
+
+fn inspect_block(
+    explosion: &Explosion<'_>,
+    world: &World,
+    cache: &mut ChunkCache,
+    pos: BlockPos,
+) -> RayBlock {
+    let (chunk_pos, relative) = pos.chunk_and_chunk_relative_position();
+    let chunk = cache
+        .entry(chunk_pos)
+        .or_insert_with(|| world.level.read_chunk_sync(&chunk_pos, Clone::clone));
+    let state_id = chunk.as_ref().map_or(Block::AIR.default_state.id, |chunk| {
+        chunk
+            .section
+            .get_block_absolute_y(relative.x as usize, pos.0.y, relative.z as usize)
+            .unwrap_or(Block::AIR.default_state.id)
+    });
+    let (block, state) = BlockState::from_id_with_block(state_id);
+    let fluid = Fluid::from_state_id(state_id).map_or_else(
+        || {
+            if block.is_waterlogged(state_id) {
+                &Fluid::FLOWING_WATER.states[0]
+            } else {
+                &Fluid::EMPTY.states[0]
+            }
+        },
+        |raw| &raw.to_flowing().states[0],
+    );
+    let empty = state.is_air() && fluid.is_empty;
+    let resistance = if empty {
+        None
+    } else {
+        DefaultExplosionDamageCalculator
+            .get_block_explosion_resistance(explosion, world, &pos, block, fluid)
+    };
+    RayBlock {
+        block,
+        state,
+        empty,
+        resistance,
+    }
+}
 
 /// TNT this close counts as one cluster, so thin walls and gaps don't split it.
 const CHAIN_REACH: i32 = 2;
@@ -157,7 +209,7 @@ enum Phase {
 pub struct MegaExplosion {
     phase: Phase,
     /// Only here to reuse the block lookup of a regular explosion.
-    probe: Explosion,
+    probe: Explosion<'static>,
     frontier: VecDeque<BlockPos>,
     /// TNT the chain has claimed.
     claimed: FxHashSet<BlockPos>,
@@ -172,7 +224,7 @@ pub struct MegaExplosion {
     visited: FxHashMap<BlockPos, f32>,
     survivors: Vec<BlockPos>,
     notified: FxHashSet<BlockPos>,
-    stacks: Vec<StackCollector>,
+    stacks: Vec<(BlockPos, ItemStack)>,
     destroyed: u32,
     effect_at: Option<BlockPos>,
     ticks: u32,
@@ -245,9 +297,7 @@ impl MegaExplosion {
         if !world.is_in_build_limit(pos) {
             return None;
         }
-        let info =
-            self.probe
-                .inspect_block(world, &DefaultExplosionDamageCalculator, cache, pos);
+        let info = inspect_block(&self.probe, world, cache, pos);
         // An unloaded chunk reads as air, but the blast must stop there instead.
         let (chunk, _) = pos.chunk_and_chunk_relative_position();
         cache.get(&chunk)?.as_ref()?;
@@ -283,7 +333,7 @@ impl MegaExplosion {
                 ..Default::default()
             };
             for stack in collect_loot(world, block, &pos, &params) {
-                StackCollector::add_or_append(&mut self.stacks, stack, pos);
+                add_or_append_stack(&mut self.stacks, stack, pos);
             }
         }
 
@@ -303,6 +353,7 @@ impl MegaExplosion {
                     world,
                     block,
                     position: &pos,
+                    explosion: &self.probe,
                 });
             }
         }
@@ -365,8 +416,12 @@ impl MegaExplosion {
 
         // One hit for everything nearby. The radius of an explosion is twice its power.
         let power = f32::midpoint(half_diagonal as f32, reach) + 2.0;
-        Explosion::new(power, center, BlockInteraction::Keep).damage_entities(world);
-        world.send_explosion_effect(center, power.min(16.0), self.destroyed as i32);
+        let chunks = ExplosionChunks::around(world, center, f64::from(power) * 2.0 + 2.0);
+        Explosion::new(power, center, BlockInteraction::Keep).damage_entities(world, &chunks);
+        world.send_explosion_effect(
+            &Explosion::new(power.min(16.0), center, BlockInteraction::Keep),
+            self.destroyed as i32,
+        );
     }
 
     fn spread(&mut self, pos: BlockPos, energy: f32) {
@@ -452,8 +507,8 @@ impl MegaExplosion {
     }
 
     fn tick_drops(&mut self, world: &Arc<World>, deadline: Instant) {
-        while let Some(collector) = self.stacks.pop() {
-            world.drop_stack(&collector.pos, collector.stack);
+        while let Some((pos, stack)) = self.stacks.pop() {
+            world.drop_stack(&pos, stack);
             if Instant::now() >= deadline {
                 return;
             }
@@ -485,7 +540,10 @@ impl MegaExplosion {
                 && effects < EFFECTS_PER_TICK
             {
                 effects += 1;
-                world.send_explosion_effect(pos.to_centered_f64(), 4.0, 0);
+                world.send_explosion_effect(
+                    &Explosion::new(4.0, pos.to_centered_f64(), BlockInteraction::Keep),
+                    0,
+                );
             }
             // The chain stopped for its per tick cap, not for the clock.
             if before == Phase::Chain && self.phase == Phase::Chain {
@@ -526,14 +584,11 @@ fn flood_cluster(
 
 /// Takes the TNT that belongs to a big cluster out of an explosion's block list and hands it
 /// to a chain job. Smaller groups stay in the list and go off the vanilla way.
-pub(super) fn absorb(
-    world: &World,
-    blocks: &mut Vec<(BlockPos, &'static Block, &'static BlockState)>,
-) {
+pub(super) fn absorb(world: &World, blocks: &mut Vec<BlockPos>) {
     let min_tnt = pumpkinx::chain_min_tnt() as usize;
     if min_tnt == 0
         || !world.level_info.load().game_rules.tnt_explodes
-        || !blocks.iter().any(|(_, block, _)| is_tnt(block))
+        || !blocks.iter().any(|pos| is_tnt(world.get_block(pos)))
     {
         return;
     }
@@ -544,8 +599,8 @@ pub(super) fn absorb(
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut cache = ChunkCache::default();
     let mut too_small: FxHashSet<BlockPos> = FxHashSet::default();
-    blocks.retain(|(pos, block, _)| {
-        if !is_tnt(block) {
+    blocks.retain(|pos| {
+        if !is_tnt(world.get_block(pos)) {
             return true;
         }
         if let Some(job) = jobs.iter_mut().find(|job| job.covers(*pos)) {
@@ -595,8 +650,8 @@ pub(crate) fn tick(world: &Arc<World>) {
 #[cfg(test)]
 mod tests {
     use super::{
-        BASE_ENERGY, BlockPos, CHAIN_REACH, Front, JOIN_REACH, MAX_ENERGY, MegaExplosion,
-        Vector3, blast_energy, blast_reach, block_cost, cluster_offsets,
+        BASE_ENERGY, BlockPos, CHAIN_REACH, Front, JOIN_REACH, MAX_ENERGY, MegaExplosion, Vector3,
+        blast_energy, blast_reach, block_cost, cluster_offsets,
     };
     use std::collections::BinaryHeap;
 

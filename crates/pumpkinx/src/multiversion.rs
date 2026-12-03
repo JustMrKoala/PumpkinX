@@ -9,9 +9,9 @@ use std::sync::Arc;
 
 use pumpkin_core::{
     plugin::{
-        BoxFuture, EventHandler, EventPriority,
+        BoxFuture, EventPriority, EventRwHandler,
         server::packet::{
-            ConnectionPacketReceivedEvent, ConnectionPacketSentEvent, PacketReceivedEvent,
+            JavaConnectionPacketReceivedEvent, JavaConnectionPacketSentEvent, PacketReceivedEvent,
             PacketSentEvent,
         },
     },
@@ -43,8 +43,8 @@ const fn phase(state: ConnectionState) -> Option<Phase> {
 
 struct PlayIncoming;
 
-impl EventHandler<PacketReceivedEvent> for PlayIncoming {
-    fn handle_blocking<'a>(
+impl EventRwHandler<PacketReceivedEvent> for PlayIncoming {
+    fn handle<'a>(
         &'a self,
         _server: &'a Arc<Server>,
         event: &'a mut PacketReceivedEvent,
@@ -54,9 +54,11 @@ impl EventHandler<PacketReceivedEvent> for PlayIncoming {
             if !needs_translation(version) {
                 return;
             }
-            if let Some((id, payload)) =
-                PacketTranslator::translate_incoming_packet(event.packet_id, &event.payload, version)
-            {
+            if let Some((id, payload)) = PacketTranslator::translate_incoming_packet(
+                event.packet_id,
+                &event.payload,
+                version,
+            ) {
                 event.packet_id = id;
                 event.payload = payload.into();
             }
@@ -66,8 +68,8 @@ impl EventHandler<PacketReceivedEvent> for PlayIncoming {
 
 struct PlayOutgoing;
 
-impl EventHandler<PacketSentEvent> for PlayOutgoing {
-    fn handle_blocking<'a>(
+impl EventRwHandler<PacketSentEvent> for PlayOutgoing {
+    fn handle<'a>(
         &'a self,
         _server: &'a Arc<Server>,
         event: &'a mut PacketSentEvent,
@@ -77,9 +79,11 @@ impl EventHandler<PacketSentEvent> for PlayOutgoing {
             if !needs_translation(version) {
                 return;
             }
-            if let Some((id, payload)) =
-                PacketTranslator::translate_outgoing_packet(event.packet_id, &event.payload, version)
-            {
+            if let Some((id, payload)) = PacketTranslator::translate_outgoing_packet(
+                event.packet_id,
+                &event.payload,
+                version,
+            ) {
                 event.packet_id = id;
                 event.payload = payload.into();
             }
@@ -89,11 +93,11 @@ impl EventHandler<PacketSentEvent> for PlayOutgoing {
 
 struct ConnectionIncoming;
 
-impl EventHandler<ConnectionPacketReceivedEvent> for ConnectionIncoming {
-    fn handle_blocking<'a>(
+impl EventRwHandler<JavaConnectionPacketReceivedEvent> for ConnectionIncoming {
+    fn handle<'a>(
         &'a self,
         _server: &'a Arc<Server>,
-        event: &'a mut ConnectionPacketReceivedEvent,
+        event: &'a mut JavaConnectionPacketReceivedEvent,
     ) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             let Some(phase) = phase(event.state) else {
@@ -117,11 +121,11 @@ impl EventHandler<ConnectionPacketReceivedEvent> for ConnectionIncoming {
 
 struct ConnectionOutgoing;
 
-impl EventHandler<ConnectionPacketSentEvent> for ConnectionOutgoing {
-    fn handle_blocking<'a>(
+impl EventRwHandler<JavaConnectionPacketSentEvent> for ConnectionOutgoing {
+    fn handle<'a>(
         &'a self,
         _server: &'a Arc<Server>,
-        event: &'a mut ConnectionPacketSentEvent,
+        event: &'a mut JavaConnectionPacketSentEvent,
     ) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             let Some(phase) = phase(event.state) else {
@@ -166,17 +170,25 @@ pub fn enable(server: &Arc<Server>) {
     pumpkin_core::pumpkinx::set_chunk_writer(write_chunk);
     let manager = &server.plugin_manager;
     // Incoming packets are translated before anything else sees them, outgoing ones last.
-    manager.register::<PacketReceivedEvent, _>(Arc::new(PlayIncoming), EventPriority::Highest, true);
-    manager.register::<PacketSentEvent, _>(Arc::new(PlayOutgoing), EventPriority::Lowest, true);
-    manager.register::<ConnectionPacketReceivedEvent, _>(
+    manager.register_blocking::<PacketReceivedEvent, _>(
+        Arc::new(PlayIncoming),
+        EventPriority::Highest,
+        None,
+    );
+    manager.register_blocking::<PacketSentEvent, _>(
+        Arc::new(PlayOutgoing),
+        EventPriority::Lowest,
+        None,
+    );
+    manager.register_blocking::<JavaConnectionPacketReceivedEvent, _>(
         Arc::new(ConnectionIncoming),
         EventPriority::Highest,
-        true,
+        None,
     );
-    manager.register::<ConnectionPacketSentEvent, _>(
+    manager.register_blocking::<JavaConnectionPacketSentEvent, _>(
         Arc::new(ConnectionOutgoing),
         EventPriority::Lowest,
-        true,
+        None,
     );
     pumpkin_core::pumpkinx::set_multiversion_enabled(true);
     tracing::info!("Multiversion is on. Tested older clients: {SUPPORTED_RANGE}");

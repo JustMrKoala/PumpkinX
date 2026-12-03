@@ -102,13 +102,22 @@ impl Target {
     /// Refuses anything that must not be changed from the dashboard.
     fn ensure_mutable(&self) -> Result<(), ApiError> {
         if self.rel.is_empty() {
-            return Err(error(StatusCode::BAD_REQUEST, "That is the server folder itself"));
+            return Err(error(
+                StatusCode::BAD_REQUEST,
+                "That is the server folder itself",
+            ));
         }
         if self.is_symlink {
-            return Err(error(StatusCode::FORBIDDEN, "Symbolic links can't be changed here"));
+            return Err(error(
+                StatusCode::FORBIDDEN,
+                "Symbolic links can't be changed here",
+            ));
         }
         if self.matches(READ_ONLY) {
-            return Err(error(StatusCode::FORBIDDEN, "Change this file on the settings page"));
+            return Err(error(
+                StatusCode::FORBIDDEN,
+                "Change this file on the settings page",
+            ));
         }
         Ok(())
     }
@@ -156,7 +165,10 @@ fn resolve(root: &Path, rel: &str) -> Result<Target, ApiError> {
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
                 // A dangling link: writing through it would create a file outside the jail.
                 if fs::symlink_metadata(&probe).is_ok() {
-                    return Err(error(StatusCode::FORBIDDEN, "Path is outside the server folder"));
+                    return Err(error(
+                        StatusCode::FORBIDDEN,
+                        "Path is outside the server folder",
+                    ));
                 }
                 let Some(name) = probe.file_name() else {
                     return Err(io_error(&err));
@@ -168,7 +180,10 @@ fn resolve(root: &Path, rel: &str) -> Result<Target, ApiError> {
         }
     };
     if !real.starts_with(&root) {
-        return Err(error(StatusCode::FORBIDDEN, "Path is outside the server folder"));
+        return Err(error(
+            StatusCode::FORBIDDEN,
+            "Path is outside the server folder",
+        ));
     }
     let mut full = real;
     full.extend(missing.iter().rev());
@@ -359,7 +374,10 @@ async fn upload(
             return Err(error(StatusCode::CONFLICT, "A folder has that name"));
         }
         if offset == 0 && target.full.exists() && !overwrite {
-            return Err(error(StatusCode::CONFLICT, "A file with that name already exists"));
+            return Err(error(
+                StatusCode::CONFLICT,
+                "A file with that name already exists",
+            ));
         }
         Ok(target)
     })
@@ -376,7 +394,10 @@ async fn upload(
     .map_err(|e| io_error(&e))?;
     let received = file.metadata().await.map_err(|e| io_error(&e))?.len();
     if received != offset {
-        return Err(error(StatusCode::CONFLICT, "Upload out of step, start it again"));
+        return Err(error(
+            StatusCode::CONFLICT,
+            "Upload out of step, start it again",
+        ));
     }
 
     let mut stream = body.into_data_stream();
@@ -390,11 +411,16 @@ async fn upload(
 
     let total = query.total.unwrap_or(length);
     if length < total {
-        return Ok(Json(json!({ "ok": true, "done": false, "received": length })));
+        return Ok(Json(
+            json!({ "ok": true, "done": false, "received": length }),
+        ));
     }
     if length > total {
         let _ = tokio::fs::remove_file(&tmp).await;
-        return Err(error(StatusCode::BAD_REQUEST, "Upload is larger than announced"));
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "Upload is larger than announced",
+        ));
     }
     if let Ok(metadata) = tokio::fs::metadata(&target.full).await {
         let _ = tokio::fs::set_permissions(&tmp, metadata.permissions()).await;
@@ -417,7 +443,10 @@ async fn download(
         .await
         .map_err(|e| io_error(&e))?;
     if metadata.is_dir() {
-        return Err(error(StatusCode::BAD_REQUEST, "Folders can't be downloaded yet"));
+        return Err(error(
+            StatusCode::BAD_REQUEST,
+            "Folders can't be downloaded yet",
+        ));
     }
     let file = tokio::fs::File::open(&target.full)
         .await
@@ -425,7 +454,13 @@ async fn download(
     let safe_name: String = target
         .file_name()
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "._-".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     let disposition = HeaderValue::from_str(&format!("attachment; filename=\"{safe_name}\""))
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
@@ -536,8 +571,14 @@ mod tests {
     #[test]
     fn resolves_inside_paths() {
         let dir = jail();
-        assert_eq!(resolve(dir.path(), "plugins/a.txt").unwrap().rel, "plugins/a.txt");
-        assert_eq!(resolve(dir.path(), "plugins/new.txt").unwrap().rel, "plugins/new.txt");
+        assert_eq!(
+            resolve(dir.path(), "plugins/a.txt").unwrap().rel,
+            "plugins/a.txt"
+        );
+        assert_eq!(
+            resolve(dir.path(), "plugins/new.txt").unwrap().rel,
+            "plugins/new.txt"
+        );
         assert_eq!(resolve(dir.path(), "").unwrap().rel, "");
         assert_eq!(resolve(dir.path(), "./plugins").unwrap().rel, "plugins");
     }
@@ -558,7 +599,10 @@ mod tests {
             "pumpkin.toml:stream",
             "a\nb",
         ] {
-            assert!(resolve(dir.path(), path).is_err(), "{path:?} must be refused");
+            assert!(
+                resolve(dir.path(), path).is_err(),
+                "{path:?} must be refused"
+            );
         }
     }
 
@@ -574,7 +618,10 @@ mod tests {
             "pumpkinx.toml ",
             "nethernet-key.der",
         ] {
-            assert!(resolve(dir.path(), path).is_err(), "{path:?} must be refused");
+            assert!(
+                resolve(dir.path(), path).is_err(),
+                "{path:?} must be refused"
+            );
         }
     }
 
@@ -582,8 +629,18 @@ mod tests {
     fn root_and_settings_file_are_not_mutable() {
         let dir = jail();
         assert!(resolve(dir.path(), "").unwrap().ensure_mutable().is_err());
-        assert!(resolve(dir.path(), "PUMPKIN.toml").unwrap().ensure_mutable().is_err());
-        assert!(resolve(dir.path(), "plugins/a.txt").unwrap().ensure_mutable().is_ok());
+        assert!(
+            resolve(dir.path(), "PUMPKIN.toml")
+                .unwrap()
+                .ensure_mutable()
+                .is_err()
+        );
+        assert!(
+            resolve(dir.path(), "plugins/a.txt")
+                .unwrap()
+                .ensure_mutable()
+                .is_ok()
+        );
     }
 
     #[cfg(unix)]

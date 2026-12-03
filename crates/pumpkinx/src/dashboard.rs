@@ -93,8 +93,14 @@ pub async fn spawn(px: Arc<PumpkinX>, server: Arc<Server>) {
         .route("/plugins", get(plugins))
         .route("/command", post(command))
         .route("/logs", get(logs))
-        .route("/config/pumpkin", get(get_pumpkin_config).put(put_pumpkin_config))
-        .route("/config/pumpkinx", get(get_pumpkinx_config).put(put_pumpkinx_config))
+        .route(
+            "/config/pumpkin",
+            get(get_pumpkin_config).put(put_pumpkin_config),
+        )
+        .route(
+            "/config/pumpkinx",
+            get(get_pumpkinx_config).put(put_pumpkinx_config),
+        )
         .route("/server/stop", post(stop))
         .route("/server/icon", get(get_icon).put(put_icon))
         .route("/users", get(auth::list_users).post(auth::add_user))
@@ -115,10 +121,22 @@ pub async fn spawn(px: Arc<PumpkinX>, server: Arc<Server>) {
         .with_state(state);
 
     let app = Router::new()
-        .route("/", get(|| async { asset(INDEX_PAGE.as_str(), "text/html; charset=utf-8") }))
-        .route("/app.js", get(|| async { asset(APP_JS, "text/javascript; charset=utf-8") }))
-        .route("/app.css", get(|| async { asset(APP_CSS, "text/css; charset=utf-8") }))
-        .route("/logo.svg", get(|| async { asset(LOGO_SVG, "image/svg+xml") }))
+        .route(
+            "/",
+            get(|| async { asset(INDEX_PAGE.as_str(), "text/html; charset=utf-8") }),
+        )
+        .route(
+            "/app.js",
+            get(|| async { asset(APP_JS, "text/javascript; charset=utf-8") }),
+        )
+        .route(
+            "/app.css",
+            get(|| async { asset(APP_CSS, "text/css; charset=utf-8") }),
+        )
+        .route(
+            "/logo.svg",
+            get(|| async { asset(LOGO_SVG, "image/svg+xml") }),
+        )
         .nest("/api", api.merge(public));
 
     tracing::info!("Dashboard running on http://{address}");
@@ -293,8 +311,8 @@ async fn command(State(state): State<AppState>, Json(body): Json<CommandBody>) -
     }
     tracing::info!("[dashboard] > {line}");
     let server = state.server.clone();
-    let mut event = pumpkin_core::plugin::server::server_command::ServerCommandEvent::new(line.clone());
-    server.plugin_manager.fire(&server, &mut event).await;
+    let event = pumpkin_core::plugin::server::server_command::ServerCommandEvent::new(line.clone());
+    let event = server.plugin_manager.fire(&server, event).await;
     if !event.cancelled {
         server
             .command_dispatcher
@@ -311,18 +329,26 @@ struct LogQuery {
 }
 
 async fn logs(Query(query): Query<LogQuery>) -> ApiResult {
-    Ok(Json(json!(pumpkin_core::pumpkinx::recent_logs(query.after))))
+    Ok(Json(json!(pumpkin_core::pumpkinx::recent_logs(
+        query.after
+    ))))
 }
 
 fn read_toml(path: &std::path::Path) -> Result<toml::Value, (StatusCode, String)> {
-    let text = fs::read_to_string(path)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("{}: {e}", path.display())))?;
+    let text = fs::read_to_string(path).map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("{}: {e}", path.display()),
+        )
+    })?;
     toml::from_str(&text).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
 async fn get_pumpkin_config(State(state): State<AppState>) -> ApiResult {
     let value = read_toml(&state.px.dir.join(PUMPKIN_TOML))?;
-    Ok(Json(serde_json::to_value(value).map_err(|e| bad_request(e.to_string()))?))
+    Ok(Json(
+        serde_json::to_value(value).map_err(|e| bad_request(e.to_string()))?,
+    ))
 }
 
 /// JSON has one number type, TOML two. Keeps floats as floats where the file had a float.
@@ -350,7 +376,11 @@ fn coerce_like(new: Value, old: Option<&toml::Value>) -> Result<toml::Value, Str
             toml::Value::Float(n.as_f64().ok_or("number out of range")?)
         }
         (Value::Number(n), _) => n.as_i64().map_or_else(
-            || n.as_f64().map(toml::Value::Float).ok_or("number out of range"),
+            || {
+                n.as_f64()
+                    .map(toml::Value::Float)
+                    .ok_or("number out of range")
+            },
             |i| Ok(toml::Value::Integer(i)),
         )?,
         (Value::Bool(b), _) => toml::Value::Boolean(b),
@@ -398,7 +428,9 @@ async fn get_pumpkinx_config(State(state): State<AppState>) -> ApiResult {
     // The setup token and password hashes never leave the server through the API.
     config.dashboard.token = String::new();
     config.dashboard.users = Vec::new();
-    Ok(Json(serde_json::to_value(config).map_err(|e| bad_request(e.to_string()))?))
+    Ok(Json(
+        serde_json::to_value(config).map_err(|e| bad_request(e.to_string()))?,
+    ))
 }
 
 async fn put_pumpkinx_config(
@@ -412,10 +444,16 @@ async fn put_pumpkinx_config(
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     body.dashboard.token.clone_from(&saved.dashboard.token);
     body.dashboard.users.clone_from(&saved.dashboard.users);
-    if body.dashboard.address.parse::<std::net::SocketAddr>().is_err() {
+    if body
+        .dashboard
+        .address
+        .parse::<std::net::SocketAddr>()
+        .is_err()
+    {
         return Err(bad_request("dashboard address must look like 0.0.0.0:8080"));
     }
-    body.save(&state.px.dir).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    body.save(&state.px.dir)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     *saved = body;
     drop(saved);
     tracing::info!("[dashboard] pumpkinx.toml saved; restart to apply");

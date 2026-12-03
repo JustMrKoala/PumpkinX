@@ -166,3 +166,5 @@ minecraft-sources*/
 
 # PumpkinX: notes about this machine and network
 /LOCAL.md
+gametestserver/
+report.xml

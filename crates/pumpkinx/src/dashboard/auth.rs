@@ -314,7 +314,9 @@ pub(super) async fn setup(
     state.auth.clear_failures(&address);
     tracing::info!("[dashboard] first account created: {}", body.username);
     let session = state.auth.start_session(&body.username);
-    Ok(Json(json!({ "session": session, "username": body.username })))
+    Ok(Json(
+        json!({ "session": session, "username": body.username }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -354,7 +356,9 @@ pub(super) async fn login(
     state.auth.clear_failures(&address);
     state.auth.clear_failures(&user_key);
     let session = state.auth.start_session(&body.username);
-    Ok(Json(json!({ "session": session, "username": body.username })))
+    Ok(Json(
+        json!({ "session": session, "username": body.username }),
+    ))
 }
 
 pub(super) async fn logout(State(state): State<AppState>, headers: HeaderMap) -> ApiResult {
@@ -393,7 +397,10 @@ pub(super) struct UserBody {
     password: String,
 }
 
-pub(super) async fn add_user(State(state): State<AppState>, Json(body): Json<UserBody>) -> ApiResult {
+pub(super) async fn add_user(
+    State(state): State<AppState>,
+    Json(body): Json<UserBody>,
+) -> ApiResult {
     check_username(&body.username)?;
     check_password(&body.password)?;
     let password_hash = hash_off_thread(body.password).await?;

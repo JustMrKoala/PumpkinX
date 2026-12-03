@@ -9,6 +9,7 @@ use crate::entity::EntityBase;
 use crate::entity::mob::Mob;
 
 pub const TEMPTATION_COOLDOWN: i32 = 100;
+pub const DEFAULT_CLOSE_ENOUGH_DIST: f64 = 2.5;
 /// It never times out; it runs while the player keeps tempting.
 const NO_TIMEOUT: i32 = i32::MAX / 2;
 
@@ -40,6 +41,19 @@ impl FollowTemptation {
             speed_modifier,
             close_enough_distance,
             look_in_the_eyes: false,
+        }
+    }
+
+    #[must_use]
+    pub const fn new_with_eyes(
+        speed_modifier: fn(&dyn Mob) -> f32,
+        close_enough_distance: fn(&dyn Mob) -> f64,
+        look_in_the_eyes: bool,
+    ) -> Self {
+        Self {
+            speed_modifier,
+            close_enough_distance,
+            look_in_the_eyes,
         }
     }
 }
@@ -94,7 +108,7 @@ impl Behavior for FollowTemptation {
         }
     }
 
-    fn stop(&mut self, tick: &mut BrainTick<'_>) {
+    fn stop(&mut self, tick: &mut BrainTick<'_>, _timed_out: bool) {
         tick.state
             .set(types::TEMPTATION_COOLDOWN_TICKS, TEMPTATION_COOLDOWN);
         tick.state.erase(types::WALK_TARGET.id());

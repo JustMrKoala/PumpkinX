@@ -73,8 +73,10 @@ fn pumpkin_item_to_proto(stack: &PumpkinItemStack) -> ProtoItemStack {
             .map(|c| Nbt::new(String::new(), c.data.clone()).write().to_vec())
             .unwrap_or_default();
 
-        let mut item_compound = pumpkin_nbt::compound::NbtCompound::new();
-        stack.write_item_stack(&mut item_compound);
+        let item_compound = match stack.write_item_stack_template() {
+            pumpkin_nbt::tag::NbtTag::Compound(compound) => compound,
+            _ => pumpkin_nbt::compound::NbtCompound::new(),
+        };
         let item_nbt = Nbt::new(String::new(), item_compound).write().to_vec();
 
         ProtoItemStack {

@@ -43,14 +43,15 @@ pub(crate) fn register_single_event<E>(
         }
     }
 
-    plugin_context.register_event::<E, PatchBukkitEventHandler<E>>(
-        Arc::new(PatchBukkitEventHandler::new(
-            String::new(),
-            command_tx.clone(),
-        )),
-        priority,
-        blocking,
-    );
+    let handler = Arc::new(PatchBukkitEventHandler::<E>::new(
+        String::new(),
+        command_tx.clone(),
+    ));
+    if blocking {
+        plugin_context.register_event_blocking(handler, priority);
+    } else {
+        plugin_context.register_event_nonblocking(handler, priority);
+    }
 }
 
 macro_rules! register_bukkit_events {
@@ -259,7 +260,7 @@ pub fn ffi_native_bridge_register_event_impl(request: RegisterEventRequest) -> O
         "org.bukkit.event.player.PlayerChannelEvent" => pumpkin::plugin::player::player_channel::PlayerChannelEvent,
         "org.bukkit.event.player.PlayerChatEvent" => pumpkin::plugin::player::player_chat::PlayerChatEvent,
         "org.bukkit.event.player.PlayerCommandPreprocessEvent"
-        | "org.bukkit.event.player.PlayerCommandSendEvent" => pumpkin::plugin::player::player_command_send::PlayerCommandSendEvent,
+        | "org.bukkit.event.player.PlayerCommandSendEvent" => pumpkin::plugin::player::player_command_preprocess::PlayerCommandPreprocessEvent,
         "org.bukkit.event.player.PlayerDropItemEvent" => pumpkin::plugin::player::player_drop_item::PlayerDropItemEvent,
         "org.bukkit.event.player.PlayerEditBookEvent" => pumpkin::plugin::player::player_edit_book::PlayerEditBookEvent,
         "com.destroystokyo.paper.event.player.PlayerElytraBoostEvent" => pumpkin::plugin::player::player_elytra_boost::PlayerElytraBoostEvent,
