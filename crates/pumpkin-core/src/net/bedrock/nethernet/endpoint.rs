@@ -1,4 +1,8 @@
-use std::{net::SocketAddr, sync::Arc};
+use std::{
+    net::{IpAddr, SocketAddr},
+    sync::Arc,
+    time::Duration,
+};
 
 use axum::{
     Router,
@@ -214,10 +218,16 @@ async fn join(
 
     let host = headers.get(HOST).and_then(|host| host.to_str().ok());
     let uri_authority = uri.authority().map(axum::http::uri::Authority::as_str);
-    let advertised_ip = host
+    let advertised_host = host
         .or(uri_authority)
-        .and_then(|host| host.parse::<axum::http::uri::Authority>().ok())
-        .and_then(|authority| authority.host().parse().ok());
+        .and_then(|host| host.parse::<axum::http::uri::Authority>().ok());
+    let advertised_ip = match advertised_host {
+        Some(authority) => match authority.host().parse::<IpAddr>() {
+            Ok(ip) => Some(ip),
+            Err(_) => resolve_advertised_host(authority.host()).await,
+        },
+        None => None,
+    };
     trace!(
         ?host,
         ?uri_authority,
@@ -238,4 +248,27 @@ async fn join(
             (StatusCode::BAD_REQUEST, error).into_response()
         }
     }
+}
+
+/// Resolves the host a client joined through, so its ICE candidate points where the client
+/// already connected. Without this, joining by domain name advertises the loopback relay.
+async fn resolve_advertised_host(host: &str) -> Option<IpAddr> {
+    const RESOLVE_TIMEOUT: Duration = Duration::from_secs(2);
+    let lookup = tokio::net::lookup_host((host, 0));
+    let addresses = match tokio::time::timeout(RESOLVE_TIMEOUT, lookup).await {
+        Ok(Ok(addresses)) => addresses.map(|address| address.ip()).collect::<Vec<_>>(),
+        Ok(Err(error)) => {
+            debug!(host, "Failed to resolve NetherNet join host: {error}");
+            return None;
+        }
+        Err(_) => {
+            debug!(host, "Timed out resolving NetherNet join host");
+            return None;
+        }
+    };
+    addresses
+        .iter()
+        .find(|ip| ip.is_ipv4())
+        .or_else(|| addresses.first())
+        .copied()
 }
