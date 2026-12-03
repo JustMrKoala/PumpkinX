@@ -406,7 +406,7 @@ handler!(PlaceH, BlockPlaceEvent, |_s, e| {
 handler!(EntityDeathH, EntityDeathEvent, |_s, e| { rewards::on_entity_death(e.entity_id); });
 handler!(PlayerDeathH, PlayerDeathEvent, |_s, e| { rewards::on_player_death(&e.player); });
 handler!(ClickH, InventoryClickEvent, |_s, e| {
-    if auth::is_locked(&e.player) || menu::on_click(&e.player, e.raw_slot, e.click_type) {
+    if auth::is_locked(&e.player) || menu::on_click(&e.player, e.window_type, e.raw_slot, e.click_type) {
         e.cancelled = true;
     }
 });
@@ -416,7 +416,14 @@ handler!(DragH, InventoryDragEvent, |_s, e| {
         e.cancelled = true;
     }
 });
-handler!(OpenH, InventoryOpenEvent, |_s, e| { if auth::is_locked(&e.player) { e.cancelled = true; } });
+handler!(OpenH, InventoryOpenEvent, |_s, e| {
+    // Only containers in the world fire this, never our own menus.
+    if auth::is_locked(&e.player) {
+        e.cancelled = true;
+    } else {
+        menu::forget(&e.player);
+    }
+});
 handler!(MoveH, PlayerMoveEvent, |_s, e| { if auth::is_locked(&e.player) { e.cancelled = true; } });
 handler!(InteractH, PlayerInteractEvent, |_s, e| {
     if auth::is_locked(&e.player) || (!e.cancelled && notes::on_interact(&e.player, e.action)) {

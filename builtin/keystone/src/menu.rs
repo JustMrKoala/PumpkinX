@@ -214,8 +214,21 @@ fn settle_drop_menu(p: &Player) {
     }
 }
 
-/// Returns true when the click must be cancelled.
-pub fn on_click(p: &Player, raw_slot: i16, click: ClickType) -> bool {
+/// Forgets the menu without closing the screen: another screen took its place, such as a chest.
+/// Without this, the stale menu would cancel every click in that screen.
+pub fn forget(p: &Player) {
+    settle_drop_menu(p);
+    let id = uuid_of(p);
+    OPEN.with(|o| o.borrow_mut().remove(&id));
+}
+
+/// Returns true when the click must be cancelled. `window` is None in the player's own
+/// inventory, which is never one of our menus.
+pub fn on_click(p: &Player, window: Option<Screen>, raw_slot: i16, click: ClickType) -> bool {
+    if window.is_none() {
+        forget(p);
+        return false;
+    }
     let id = uuid_of(p);
     let info = OPEN.with(|o| o.borrow().get(&id).map(|m| (m.size, m.kind, m.admin, m.actions.get(&(raw_slot as u32)).cloned())));
     let Some((size, kind, admin, action)) = info else { return false };
