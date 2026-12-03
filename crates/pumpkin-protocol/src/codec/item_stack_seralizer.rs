@@ -20,11 +20,53 @@ pub struct ItemStackSerializer<'a>(pub Cow<'a, ItemStack>);
 /// a longer patch, and the item stack writers refuse to emit one.
 const MAX_COMPONENTS: i32 = 256;
 
-fn item_component_counts(stack: &ItemStack) -> Result<(VarInt, VarInt), WritingError> {
+/// Maps 26.3 item and data component ids to an older client's ids. The translator that owns
+/// the tables lives outside this crate, so it registers itself here.
+pub struct ItemIdRemap {
+    pub item: fn(u16, JavaMinecraftVersion) -> u16,
+    /// Returns 0 for a component the version doesn't have.
+    pub component: fn(u32, JavaMinecraftVersion) -> u32,
+}
+
+static ITEM_ID_REMAP: std::sync::OnceLock<ItemIdRemap> = std::sync::OnceLock::new();
+
+/// Registers the item id remap for clients older than 26.3. Only the first call counts.
+pub fn set_item_id_remap(remap: ItemIdRemap) {
+    let _ = ITEM_ID_REMAP.set(remap);
+}
+
+fn item_id_remap(version: JavaMinecraftVersion) -> Option<&'static ItemIdRemap> {
+    (version != JavaMinecraftVersion::V_26_3)
+        .then(|| ITEM_ID_REMAP.get())
+        .flatten()
+}
+
+/// The component's id on the wire for `version`, or `None` when that version lacks it.
+fn component_wire_id(
+    component: DataComponent,
+    version: JavaMinecraftVersion,
+    remap: Option<&ItemIdRemap>,
+) -> Option<i32> {
+    let id = u32::from(component.to_id());
+    let Some(remap) = remap else {
+        return Some(id as i32);
+    };
+    let mapped = (remap.component)(id, version);
+    (mapped != 0 || id == 0).then_some(mapped as i32)
+}
+
+fn item_component_counts(
+    stack: &ItemStack,
+    version: JavaMinecraftVersion,
+    remap: Option<&ItemIdRemap>,
+) -> Result<(VarInt, VarInt), WritingError> {
     let mut to_add: usize = 0;
     let mut to_remove: usize = 0;
 
-    for (_, data) in &stack.patch {
+    for (id, data) in &stack.patch {
+        if component_wire_id(*id, version, remap).is_none() {
+            continue;
+        }
         if data.is_none() {
             to_remove += 1;
         } else {
@@ -57,22 +99,28 @@ fn serialize_item_stack_with_id(
         if stack.is_empty() {
             write.put_var_int(&VarInt(0))
         } else {
-            let (to_add, to_remove) = item_component_counts(stack)?;
+            let remap = item_id_remap(version);
+            let item_id = remap.map_or(item_id, |remap| (remap.item)(item_id, version));
+            let (to_add, to_remove) = item_component_counts(stack, version, remap)?;
             write.put_var_int(&VarInt::from(stack.item_count))?;
             write.put_var_int(&VarInt::from(item_id))?;
             write.put_var_int(&to_add)?;
             write.put_var_int(&to_remove)?;
 
             for (id, data) in &stack.patch {
-                if let Some(data) = data {
-                    write.put_var_int(&VarInt(i32::from(id.to_id())))?;
+                if let Some(data) = data
+                    && let Some(wire_id) = component_wire_id(*id, version, remap)
+                {
+                    write.put_var_int(&VarInt(wire_id))?;
                     serialize(*id, data.as_ref(), write)?;
                 }
             }
 
             for (id, data) in &stack.patch {
-                if data.is_none() {
-                    write.put_var_int(&VarInt(i32::from(id.to_id())))?;
+                if data.is_none()
+                    && let Some(wire_id) = component_wire_id(*id, version, remap)
+                {
+                    write.put_var_int(&VarInt(wire_id))?;
                 }
             }
 
@@ -122,15 +170,19 @@ fn serialize_length_prefixed_item_stack_with_id(
         if stack.is_empty() {
             write.put_var_int(&VarInt(0))
         } else {
-            let (to_add, to_remove) = item_component_counts(stack)?;
+            let remap = item_id_remap(version);
+            let item_id = remap.map_or(item_id, |remap| (remap.item)(item_id, version));
+            let (to_add, to_remove) = item_component_counts(stack, version, remap)?;
             write.put_var_int(&VarInt::from(stack.item_count))?;
             write.put_var_int(&VarInt::from(item_id))?;
             write.put_var_int(&to_add)?;
             write.put_var_int(&to_remove)?;
 
             for (id, data) in &stack.patch {
-                if let Some(data) = data {
-                    write.put_var_int(&VarInt(i32::from(id.to_id())))?;
+                if let Some(data) = data
+                    && let Some(wire_id) = component_wire_id(*id, version, remap)
+                {
+                    write.put_var_int(&VarInt(wire_id))?;
                     let mut comp_buf = Vec::new();
                     serialize(*id, data.as_ref(), &mut comp_buf)?;
                     write.put_var_int(&VarInt::from(comp_buf.len() as i32))?;
@@ -139,8 +191,10 @@ fn serialize_length_prefixed_item_stack_with_id(
             }
 
             for (id, data) in &stack.patch {
-                if data.is_none() {
-                    write.put_var_int(&VarInt(i32::from(id.to_id())))?;
+                if data.is_none()
+                    && let Some(wire_id) = component_wire_id(*id, version, remap)
+                {
+                    write.put_var_int(&VarInt(wire_id))?;
                 }
             }
 
@@ -636,29 +690,38 @@ impl ItemStackSerializer<'_> {
     pub fn write_template0(
         &self,
         write: &mut impl NetworkWriteExt,
-        _version: &JavaMinecraftVersion,
+        version: &JavaMinecraftVersion,
     ) -> Result<(), WritingError> {
         if self.0.is_empty() {
             return Err(WritingError::Message(
                 "Can't write empty item stack template".into(),
             ));
         }
-        let (to_add, to_remove) = item_component_counts(self.0.as_ref())?;
-        write.put_var_int(&VarInt::from(self.0.item.id))?;
+        let version = *version;
+        let remap = item_id_remap(version);
+        let item_id = remap.map_or(self.0.item.id, |remap| {
+            (remap.item)(self.0.item.id, version)
+        });
+        let (to_add, to_remove) = item_component_counts(self.0.as_ref(), version, remap)?;
+        write.put_var_int(&VarInt::from(item_id))?;
         write.put_var_int(&VarInt::from(self.0.item_count))?;
         write.put_var_int(&to_add)?;
         write.put_var_int(&to_remove)?;
 
         for (id, data) in &self.0.patch {
-            if let Some(data) = data {
-                write.put_var_int(&VarInt(i32::from(id.to_id())))?;
+            if let Some(data) = data
+                && let Some(wire_id) = component_wire_id(*id, version, remap)
+            {
+                write.put_var_int(&VarInt(wire_id))?;
                 serialize(*id, data.as_ref(), write)?;
             }
         }
 
         for (id, data) in &self.0.patch {
-            if data.is_none() {
-                write.put_var_int(&VarInt(i32::from(id.to_id())))?;
+            if data.is_none()
+                && let Some(wire_id) = component_wire_id(*id, version, remap)
+            {
+                write.put_var_int(&VarInt(wire_id))?;
             }
         }
 

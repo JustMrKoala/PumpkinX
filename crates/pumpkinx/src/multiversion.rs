@@ -19,7 +19,9 @@ use pumpkin_core::{
 };
 use pumpkin_data::packet::CURRENT_MC_VERSION;
 use pumpkin_java_multiversion::packet::translator::{PacketTranslator, Phase};
+use pumpkin_java_multiversion::remap;
 use pumpkin_protocol::ConnectionState;
+use pumpkin_protocol::codec::item_stack_seralizer::{ItemIdRemap, set_item_id_remap};
 use pumpkin_util::version::JavaMinecraftVersion;
 use pumpkin_world::chunk::ChunkData;
 
@@ -168,6 +170,10 @@ fn write_chunk(chunk: &ChunkData, version: JavaMinecraftVersion, out: &mut Vec<u
 /// Registers the translator on every packet event and opens the handshake to older clients.
 pub fn enable(server: &Arc<Server>) {
     pumpkin_core::pumpkinx::set_chunk_writer(write_chunk);
+    set_item_id_remap(ItemIdRemap {
+        item: remap::item_id_remap::remap_item_id_for_version,
+        component: remap::data_component_type_id_remap::remap_data_component_type_id_for_version,
+    });
     let manager = &server.plugin_manager;
     // Incoming packets are translated before anything else sees them, outgoing ones last.
     manager.register_blocking::<PacketReceivedEvent, _>(
