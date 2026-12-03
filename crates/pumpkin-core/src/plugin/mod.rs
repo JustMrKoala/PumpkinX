@@ -1259,7 +1259,19 @@ impl PluginManager {
         metadata: PluginMetadata,
     ) -> Result<(), ManagerError> {
         let path = PathBuf::from(format!("<builtin>/{}", metadata.name));
-        let loader: Arc<dyn PluginLoader> = Arc::new(loader::BuiltinLoader);
+        static BUILTIN: std::sync::LazyLock<Arc<dyn PluginLoader>> =
+            std::sync::LazyLock::new(|| Arc::new(loader::BuiltinLoader));
+        let loader = Arc::clone(&BUILTIN);
+        // A plugin only starts while its loader is registered.
+        {
+            let mut loaders = self.loaders.write().await;
+            if !loaders.iter().any(|r| Arc::ptr_eq(&r.loader, &loader)) {
+                loaders.push(RegisteredLoader {
+                    owner: None,
+                    loader: Arc::clone(&loader),
+                });
+            }
+        }
         let library = PendingLibrary::new(&loader, Box::new(()));
         let (_, task) = self
             .spawn_plugin_initialization(server.clone(), library, instance, metadata, path)
