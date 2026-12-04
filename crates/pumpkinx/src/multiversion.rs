@@ -173,6 +173,7 @@ pub fn enable(server: &Arc<Server>) {
     set_item_id_remap(ItemIdRemap {
         item: remap::item_id_remap::remap_item_id_for_version,
         component: remap::data_component_type_id_remap::remap_data_component_type_id_for_version,
+        particle: remap::particle_id_remap::remap_particle_id_for_version,
     });
     let manager = &server.plugin_manager;
     // Incoming packets are translated before anything else sees them, outgoing ones last.

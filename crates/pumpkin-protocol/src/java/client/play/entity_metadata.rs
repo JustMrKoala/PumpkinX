@@ -10,7 +10,7 @@ use pumpkin_util::version::JavaMinecraftVersion;
 
 use crate::{
     ClientPacket, VarInt,
-    codec::var_long::VarLong,
+    codec::{item_stack_seralizer::particle_wire_id, var_long::VarLong},
     ser::{NetworkWriteExt, WritingError},
 };
 
@@ -168,7 +168,7 @@ impl<T> Metadata<T> {
             let particle_id = VarInt::decode(&mut cursor).map_err(|e| {
                 WritingError::Message(format!("Failed to decode particle metadata: {e}"))
             })?;
-            writer.write_var_int(&particle_id)?;
+            writer.write_var_int(&VarInt(particle_wire_id(particle_id.0, *version)))?;
 
             let remainder_start = cursor.position() as usize;
             let inner = cursor.into_inner();
@@ -189,7 +189,7 @@ impl<T> Metadata<T> {
                 let particle_id = VarInt::decode(&mut cursor).map_err(|e| {
                     WritingError::Message(format!("Failed to decode effect particle id: {e}"))
                 })?;
-                writer.write_var_int(&particle_id)?;
+                writer.write_var_int(&VarInt(particle_wire_id(particle_id.0, *version)))?;
                 let remainder_start = cursor.position() as usize;
                 let inner = cursor.get_ref();
                 if remainder_start + 4 > inner.len() {

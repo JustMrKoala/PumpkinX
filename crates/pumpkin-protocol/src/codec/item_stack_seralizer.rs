@@ -26,6 +26,7 @@ pub struct ItemIdRemap {
     pub item: fn(u16, JavaMinecraftVersion) -> u16,
     /// Returns 0 for a component the version doesn't have.
     pub component: fn(u32, JavaMinecraftVersion) -> u32,
+    pub particle: fn(u16, JavaMinecraftVersion) -> u16,
 }
 
 static ITEM_ID_REMAP: std::sync::OnceLock<ItemIdRemap> = std::sync::OnceLock::new();
@@ -39,6 +40,15 @@ fn item_id_remap(version: JavaMinecraftVersion) -> Option<&'static ItemIdRemap> 
     (version != JavaMinecraftVersion::V_26_3)
         .then(|| ITEM_ID_REMAP.get())
         .flatten()
+}
+
+/// The particle's id on the wire for `version`.
+#[must_use]
+pub fn particle_wire_id(particle_id: i32, version: JavaMinecraftVersion) -> i32 {
+    match (item_id_remap(version), u16::try_from(particle_id)) {
+        (Some(remap), Ok(id)) => i32::from((remap.particle)(id, version)),
+        _ => particle_id,
+    }
 }
 
 /// The component's id on the wire for `version`, or `None` when that version lacks it.
