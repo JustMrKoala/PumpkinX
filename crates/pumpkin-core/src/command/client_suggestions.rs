@@ -1,9 +1,7 @@
 use pumpkin_protocol::{
     bedrock::client::CommandPermissionLevel,
     codec::var_int::VarInt,
-    java::client::play::{
-        ArgumentType, CCommands, ProtoNode, ProtoNodeType, StringProtoArgBehavior,
-    },
+    java::client::play::{CCommands, ProtoNode, ProtoNodeType},
 };
 use std::sync::Arc;
 
@@ -18,7 +16,7 @@ use crate::entity::player::Player;
 use crate::plugin::player::player_command_send::PlayerCommandSendEvent;
 use crate::server::Server;
 use pumpkin_protocol::bedrock::client::available_commands::{
-    CAvailableCommands, CommandData, EnumData, OverloadData, ParamData, arg_flags, arg_types,
+    CAvailableCommands, CommandData, OverloadData, ParamData, arg_flags, arg_types,
 };
 use pumpkin_protocol::java::client::play::SuggestionProviders;
 
@@ -189,18 +187,11 @@ pub fn send_c_commands_packet(
     player.try_send_client_packet(&packet);
 }
 
-struct BuilderContext<'a> {
-    enum_values: &'a mut Vec<String>,
-    enums: &'a mut Vec<EnumData>,
-}
-
 pub fn send_bedrock_commands_packet(
     player: &Arc<Player>,
     server: &Arc<Server>,
     dispatcher: &CommandDispatcher,
 ) {
-    let mut enum_values: Vec<String> = Vec::new();
-    let mut enums: Vec<EnumData> = Vec::new();
     let mut commands: Vec<CommandData> = Vec::new();
 
     let tree_nodes: Vec<&AttachedNode> = dispatcher.tree.iter().collect();
@@ -223,47 +214,46 @@ pub fn send_bedrock_commands_packet(
             continue;
         };
 
-        let (name, lowercase, is_executable, child_ids) = match node {
+        let (name, lowercase) = match node {
             AttachedNode::Literal(lit) => (
                 lit.meta.literal.as_ref(),
                 lit.meta.literal_lowercase.as_str(),
-                lit.owned.command.is_some(),
-                node.children_ref().values().copied().collect::<Vec<_>>(),
             ),
             AttachedNode::Command(cmd) => (
                 cmd.meta.literal.as_ref(),
                 cmd.meta.literal_lowercase.as_str(),
-                cmd.owned.command.is_some(),
-                node.children_ref().values().copied().collect::<Vec<_>>(),
             ),
             _ => continue,
         };
 
-        if !is_enabled_unshadowed_root_literal(dispatcher, lowercase, name) {
+        if !is_bedrock_command_name(name)
+            || !is_enabled_unshadowed_root_literal(dispatcher, lowercase, name)
+        {
             continue;
         }
 
-        usable_commands.push((name, is_executable, child_ids));
+        usable_commands.push(name);
     }
 
-    let allowed = filter_sent_commands(
-        player,
-        server,
-        usable_commands.iter().map(|(name, _, _)| *name),
-    );
+    let allowed = filter_sent_commands(player, server, usable_commands.iter().copied());
 
-    for (name, is_executable, child_ids) in usable_commands {
+    // Every command takes free text and the server parses it. A full argument tree crashed
+    // console clients, and the client only needs the names to allow the commands.
+    let overloads = || {
+        vec![OverloadData {
+            is_chaining: false,
+            parameter_data: vec![ParamData {
+                name: "args".to_string(),
+                parse_symbol: arg_flags::ARG_FLAG_VALID | arg_types::ARG_TYPE_RAW_TEXT,
+                is_optional: true,
+                options: 0,
+            }],
+        }]
+    };
+    for name in usable_commands {
         if allowed.as_ref().is_some_and(|set| !set.contains(name)) {
             continue;
         }
-
-        let mut ctx = BuilderContext {
-            enum_values: &mut enum_values,
-            enums: &mut enums,
-        };
-
-        let overloads =
-            build_overloads_from_attached_nodes(&tree_nodes, &child_ids, is_executable, &mut ctx);
 
         commands.push(CommandData {
             name: name.to_string(),
@@ -272,16 +262,16 @@ pub fn send_bedrock_commands_packet(
             permission_level: CommandPermissionLevel::Any.into(),
             alias_enum: -1,
             command_data_chained_subcommand_indexes: Vec::new(),
-            overloads,
+            overloads: overloads(),
         });
     }
 
     let packet = CAvailableCommands {
-        enum_values,
+        enum_values: Vec::new(),
         chained_subcommand_values: Vec::new(),
         post_fixes: Vec::new(),
         chained_subcommand_data: Vec::new(),
-        enum_data: enums,
+        enum_data: Vec::new(),
         commands,
         soft_enums: Vec::new(),
         constraints: Vec::new(),
@@ -294,176 +284,13 @@ pub fn send_bedrock_commands_packet(
     }
 }
 
-fn build_overloads_from_attached_nodes(
-    tree: &[&AttachedNode],
-    child_ids: &[NodeId],
-    is_root_executable: bool,
-    ctx: &mut BuilderContext,
-) -> Vec<OverloadData> {
-    let mut overloads = Vec::new();
-    if is_root_executable {
-        overloads.push(OverloadData {
-            is_chaining: false,
-            parameter_data: Vec::new(),
-        });
-    }
-    collect_overloads_from_attached(tree, child_ids, &Vec::new(), &mut overloads, ctx);
-    if overloads.is_empty() {
-        overloads.push(OverloadData {
-            is_chaining: false,
-            parameter_data: Vec::new(),
-        });
-    }
-    overloads
-}
-
-fn collect_overloads_from_attached(
-    tree: &[&AttachedNode],
-    child_ids: &[NodeId],
-    current_params: &[ParamData],
-    overloads: &mut Vec<OverloadData>,
-    ctx: &mut BuilderContext,
-) {
-    for &child_id in child_ids {
-        let idx = child_id.0.get() - 1;
-        let Some(node) = tree.get(idx) else { continue };
-
-        match node {
-            AttachedNode::Literal(lit) => {
-                let name = lit.meta.literal.as_ref();
-                let enum_idx = ensure_command_enum(
-                    ctx.enums,
-                    ctx.enum_values,
-                    &format!("SubCommand_{name}"),
-                    &[name.to_string()],
-                );
-                let mut params = current_params.to_vec();
-                params.push(ParamData {
-                    name: name.to_string(),
-                    parse_symbol: arg_flags::ARG_FLAG_VALID
-                        | arg_flags::ARG_FLAG_ENUM
-                        | enum_idx as u32,
-                    is_optional: false,
-                    options: 0,
-                });
-                let grandchild_ids: Vec<NodeId> = node.children_ref().values().copied().collect();
-                if lit.owned.command.is_some() {
-                    overloads.push(OverloadData {
-                        is_chaining: false,
-                        parameter_data: params.clone(),
-                    });
-                }
-                collect_overloads_from_attached(tree, &grandchild_ids, &params, overloads, ctx);
-            }
-            AttachedNode::Command(cmd) => {
-                let name = cmd.meta.literal.as_ref();
-                let enum_idx = ensure_command_enum(
-                    ctx.enums,
-                    ctx.enum_values,
-                    &format!("SubCommand_{name}"),
-                    &[name.to_string()],
-                );
-                let mut params = current_params.to_vec();
-                params.push(ParamData {
-                    name: name.to_string(),
-                    parse_symbol: arg_flags::ARG_FLAG_VALID
-                        | arg_flags::ARG_FLAG_ENUM
-                        | enum_idx as u32,
-                    is_optional: false,
-                    options: 0,
-                });
-                let grandchild_ids: Vec<NodeId> = node.children_ref().values().copied().collect();
-                if cmd.owned.command.is_some() {
-                    overloads.push(OverloadData {
-                        is_chaining: false,
-                        parameter_data: params.clone(),
-                    });
-                }
-                collect_overloads_from_attached(tree, &grandchild_ids, &params, overloads, ctx);
-            }
-            AttachedNode::Argument(arg) => {
-                let parser = arg.meta.argument_type.client_side_parser();
-                let mut params = current_params.to_vec();
-                params.push(ParamData {
-                    name: arg.meta.name.to_string(),
-                    parse_symbol: bedrock_param_type(&parser),
-                    is_optional: false,
-                    options: 0,
-                });
-                let grandchild_ids: Vec<NodeId> = node.children_ref().values().copied().collect();
-                if arg.owned.command.is_some() {
-                    overloads.push(OverloadData {
-                        is_chaining: false,
-                        parameter_data: params.clone(),
-                    });
-                }
-                collect_overloads_from_attached(tree, &grandchild_ids, &params, overloads, ctx);
-            }
-            AttachedNode::Root(_) => {}
-        }
-    }
-}
-
-fn ensure_enum_value(enum_values: &mut Vec<String>, value: &str) -> u32 {
-    let index = enum_values
-        .iter()
-        .position(|v| v == value)
-        .unwrap_or_else(|| {
-            enum_values.push(value.to_string());
-            enum_values.len() - 1
-        });
-    index as u32
-}
-
-fn ensure_command_enum(
-    enums: &mut Vec<EnumData>,
-    enum_values: &mut Vec<String>,
-    name: &str,
-    values: &[String],
-) -> usize {
-    if let Some(pos) = enums.iter().position(|e| e.name == name) {
-        return pos;
-    }
-
-    enums.push(EnumData {
-        name: name.to_string(),
-        values: values
-            .iter()
-            .map(|val| ensure_enum_value(enum_values, val))
-            .collect(),
-    });
-
-    enums.len() - 1
-}
-
-const fn bedrock_param_type(arg: &ArgumentType) -> u32 {
-    let base = match arg {
-        ArgumentType::Integer { .. } | ArgumentType::Long { .. } | ArgumentType::Time { .. } => {
-            arg_types::ARG_TYPE_INT
-        }
-        ArgumentType::Float { .. } | ArgumentType::Double { .. } => arg_types::ARG_TYPE_FLOAT,
-        ArgumentType::Bool => arg_types::ARG_TYPE_INT,
-        ArgumentType::Entity { .. }
-        | ArgumentType::GameProfile
-        | ArgumentType::ScoreHolder { .. } => arg_types::ARG_TYPE_TARGET,
-        ArgumentType::BlockPos | ArgumentType::ColumnPos => arg_types::ARG_TYPE_BLOCK_POS,
-        ArgumentType::Vec3 | ArgumentType::Vec2 | ArgumentType::Rotation | ArgumentType::Angle => {
-            arg_types::ARG_TYPE_ENTITY_POS
-        }
-        ArgumentType::String(StringProtoArgBehavior::GreedyPhrase) => arg_types::ARG_TYPE_RAW_TEXT,
-        ArgumentType::Message => arg_types::ARG_TYPE_MESSAGE,
-        ArgumentType::IntRange | ArgumentType::FloatRange => arg_types::ARG_TYPE_INT_RANGE,
-        ArgumentType::ItemSlot | ArgumentType::ItemSlots => arg_types::ARG_TYPE_EQUIPMENT_SLOT,
-        ArgumentType::Component
-        | ArgumentType::Style
-        | ArgumentType::NbtCompound
-        | ArgumentType::NbtTag
-        | ArgumentType::NbtPath => arg_types::ARG_TYPE_JSON,
-        ArgumentType::Operation => arg_types::ARG_TYPE_OPERATOR,
-        // Default to STRING for non-converted types as it's the most compatible fallback.
-        _ => arg_types::ARG_TYPE_STRING,
-    };
-    base | arg_flags::ARG_FLAG_VALID
+/// Bedrock command names are plain lowercase words; namespaced aliases like `minecraft:give`
+/// are left out.
+fn is_bedrock_command_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
 }
 
 #[cfg(test)]
