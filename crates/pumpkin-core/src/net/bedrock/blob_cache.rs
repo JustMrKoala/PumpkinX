@@ -65,7 +65,7 @@ impl BlobCache {
         self.blobs.get(&hash).map(|entry| &entry.blob)
     }
 
-    /// The client reported the blob as held (`Found Ids`), so it is not requested again.
+    /// Drops the blob right away.
     pub fn remove(&mut self, hash: u64) {
         if let Some(entry) = self.blobs.remove(&hash) {
             self.bytes -= entry.blob.len();

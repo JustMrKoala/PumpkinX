@@ -1774,8 +1774,10 @@ impl BedrockClient {
                 .blob_cache
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            // Keep hits until the cap evicts them: another chunk sent before this status
+            // can share the hash, and the client may still report it missing for that one
             for hash in packet.hit_hashes {
-                cache.remove(hash);
+                cache.mark_answered(hash);
             }
             let mut missing_blobs = Vec::with_capacity(packet.miss_hashes.len());
             for hash in packet.miss_hashes {
